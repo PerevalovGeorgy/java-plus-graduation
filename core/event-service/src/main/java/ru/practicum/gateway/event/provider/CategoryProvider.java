@@ -14,13 +14,13 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Доступ к категориям, которые хранятся в additional-service.
+ * Доступ к категориям, которые хранятся в compilation-service.
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class CategoryProvider {
-    private static final String SERVICE = "additional-service";
+    private static final String SERVICE = "compilation-service";
 
     private final CategoryClient categoryClient;
 

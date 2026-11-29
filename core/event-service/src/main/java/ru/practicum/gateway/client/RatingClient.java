@@ -8,7 +8,7 @@ import ru.practicum.gateway.rating.dto.EventRatingSum;
 
 import java.util.List;
 
-@FeignClient(name = "additional-service", contextId = "ratingClient", path = "/internal/ratings")
+@FeignClient(name = "compilation-service", contextId = "ratingClient", path = "/internal/ratings")
 public interface RatingClient {
 
     @GetMapping

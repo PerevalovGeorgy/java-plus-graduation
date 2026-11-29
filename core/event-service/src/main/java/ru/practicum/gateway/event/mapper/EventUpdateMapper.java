@@ -6,7 +6,7 @@ import ru.practicum.gateway.event.model.Event;
 
 /**
  * Обновление события данными из запросов пользователя и администратора.
- * Категория передаётся идентификатором, так как живёт в additional-service.
+ * Категория передаётся идентификатором, так как живёт в compilation-service.
  */
 public class EventUpdateMapper {
 

@@ -8,7 +8,7 @@ import ru.practicum.gateway.category.dto.CategoryDto;
 
 import java.util.List;
 
-@FeignClient(name = "additional-service", contextId = "categoryClient", path = "/internal/categories")
+@FeignClient(name = "compilation-service", contextId = "categoryClient", path = "/internal/categories")
 public interface CategoryClient {
 
     @GetMapping("/{categoryId}")

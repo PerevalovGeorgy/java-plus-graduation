@@ -10,8 +10,8 @@
         <version>0.0.1-SNAPSHOT</version>
     </parent>
 
-    <artifactId>additional-service</artifactId>
-    <name>EWM additional-service</name>
+    <artifactId>compilation-service</artifactId>
+    <name>EWM compilation-service</name>
 
     <dependencies>
         <dependency>
@@ -88,7 +88,7 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
-                    <mainClass>ru.practicum.gateway.AdditionalServiceApplication</mainClass>
+                    <mainClass>ru.practicum.gateway.CompilationServiceApplication</mainClass>
                 </configuration>
             </plugin>
         </plugins>

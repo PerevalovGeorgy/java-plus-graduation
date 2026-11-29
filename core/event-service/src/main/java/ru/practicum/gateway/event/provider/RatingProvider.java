@@ -14,13 +14,13 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * Доступ к рейтингам событий, которые считает additional-service.
+ * Доступ к рейтингам событий, которые считает compilation-service.
  */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class RatingProvider {
-    private static final String SERVICE = "additional-service";
+    private static final String SERVICE = "compilation-service";
 
     private final RatingClient ratingClient;
 

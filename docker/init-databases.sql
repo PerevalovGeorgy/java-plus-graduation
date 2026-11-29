@@ -3,4 +3,4 @@
 CREATE DATABASE ewm_user_db;
 CREATE DATABASE ewm_event_db;
 CREATE DATABASE ewm_request_db;
-CREATE DATABASE ewm_additional_db;
+CREATE DATABASE ewm_compilation;

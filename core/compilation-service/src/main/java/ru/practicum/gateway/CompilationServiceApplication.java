@@ -4,8 +4,8 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 @SpringBootApplication
-public class AdditionalServiceApplication {
+public class CompilationServiceApplication {
     public static void main(String[] args) {
-        SpringApplication.run(AdditionalServiceApplication.class, args);
+        SpringApplication.run(CompilationServiceApplication.class, args);
     }
 }

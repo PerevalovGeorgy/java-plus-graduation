@@ -9,23 +9,23 @@
 
 ```
 infra/
-  discovery-server   — Eureka Server (реестр сервисов), фиксированный порт 8761
-  config-server      — Spring Cloud Config Server (native-профиль), случайный порт
-  gateway-server     — Spring Cloud Gateway, фиксированный порт 8080 (единая точка входа)
+  discovery-server    — Eureka Server (реестр сервисов), фиксированный порт 8761
+  config-server       — Spring Cloud Config Server (native-профиль), случайный порт
+  gateway-server      — Spring Cloud Gateway, фиксированный порт 8080 (единая точка входа)
 core/
-  ewm-common         — общие DTO, исключения и GlobalExceptionHandler
-  user-service       — пользователи, случайный порт
-  event-service      — события, случайный порт
-  request-service    — заявки на участие, случайный порт
-  additional-service — категории, подборки, оценки, случайный порт
+  ewm-common          — общие DTO, исключения и GlobalExceptionHandler
+  user-service        — пользователи, случайный порт
+  event-service       — события, случайный порт
+  request-service     — заявки на участие, случайный порт
+  compilation-service — категории, подборки, оценки, случайный порт
 stats/
-  stats-dto          — DTO сервиса статистики
-  stats-client       — HTTP-клиент и автоконфигурация для event-service
-  stats-server       — сервис статистики, случайный порт
+  stats-dto           — DTO сервиса статистики
+  stats-client        — HTTP-клиент и автоконфигурация для event-service
+  stats-server        — сервис статистики, случайный порт
 ```
 
 Сервисные имена (service-id) в Eureka: `discovery-server`, `config-server`, `gateway-server`,
-`user-service`, `event-service`, `request-service`, `additional-service`, `stats-server`.
+`user-service`, `event-service`, `request-service`, `compilation-service`, `stats-server`.
 
 ## Как это работает
 
@@ -41,26 +41,26 @@ stats/
 
 ### Кто с кем общается
 
-| Сервис             | Внешние зависимости                                                                   |
-|--------------------|---------------------------------------------------------------------------------------|
-| user-service       | нет                                                                                   |
-| event-service      | `additional-service` (категории, оценки), `request-service` (заявки), `stats-server`   |
-| request-service    | `event-service` (валидация события), `user-service` (валидация пользователя)           |
-| additional-service | `event-service` (события для подборок и проверка категории), `user-service` (участники) |
+| Сервис              | Внешние зависимости                                                                     |
+|---------------------|-----------------------------------------------------------------------------------------|
+| user-service        | нет                                                                                     |
+| event-service       | `compilation-service` (категории, оценки), `request-service` (заявки), `stats-server`   |
+| request-service     | `event-service` (валидация события), `user-service` (валидация пользователя)            |
+| compilation-service | `event-service` (события для подборок и проверка категории), `user-service` (участники) |
 
 Внутренние эндпоинты (их вызывают только Feign-клиенты сервисов):
 
-| Эндпоинт                                                          | Сервис             | Назначение                     |
-|-------------------------------------------------------------------|--------------------|--------------------------------|
-| `GET /internal/users/{id}`, `GET /internal/users?ids=`            | user-service       | сведения о пользователе(ях)    |
-| `GET /internal/events/{id}`                                       | event-service      | полные данные события          |
-| `GET /internal/events/short?ids=`, `/published?ids=`              | event-service      | краткие данные событий         |
-| `GET /internal/events/exists?categoryId=`                         | event-service      | есть ли события в категории    |
-| `GET /internal/requests/count?eventIds=`                          | request-service    | число подтверждённых заявок    |
-| `GET /internal/requests/event/{eventId}`                          | request-service    | заявки события                 |
-| `PATCH /internal/requests/status`                                 | request-service    | смена статусов заявок          |
-| `GET /internal/categories/{id}`, `GET /internal/categories?ids=`  | additional-service | категории                      |
-| `GET /internal/ratings?eventIds=`, `/internal/ratings/{eventId}`  | additional-service | суммы оценок событий           |
+| Эндпоинт                                                         | Сервис              | Назначение                  |
+|------------------------------------------------------------------|---------------------|-----------------------------|
+| `GET /internal/users/{id}`, `GET /internal/users?ids=`           | user-service        | сведения о пользователе(ях) |
+| `GET /internal/events/{id}`                                      | event-service       | полные данные события       |
+| `GET /internal/events/short?ids=`, `/published?ids=`             | event-service       | краткие данные событий      |
+| `GET /internal/events/exists?categoryId=`                        | event-service       | есть ли события в категории |
+| `GET /internal/requests/count?eventIds=`                         | request-service     | число подтверждённых заявок |
+| `GET /internal/requests/event/{eventId}`                         | request-service     | заявки события              |
+| `PATCH /internal/requests/status`                                | request-service     | смена статусов заявок       |
+| `GET /internal/categories/{id}`, `GET /internal/categories?ids=` | compilation-service | категории                   |
+| `GET /internal/ratings?eventIds=`, `/internal/ratings/{eventId}` | compilation-service | суммы оценок событий        |
 
 Feign-клиенты используют CircuitBreaker `remoteServices`: при недоступности сервиса возвращается
 безопасное значение (пустой список, `false`, `null`), поэтому деградация одного сервиса не роняет
@@ -82,16 +82,16 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 
 ## Порты
 
-| Сервис             | Порт                         |
-|--------------------|------------------------------|
-| discovery-server   | 8761 (фиксированный)         |
-| gateway-server     | 8080 (фиксированный)         |
-| config-server      | случайный (`SERVER_PORT:0`)  |
-| user-service       | случайный (`SERVER_PORT:0`)  |
-| event-service      | случайный (`SERVER_PORT:0`)  |
-| request-service    | случайный (`SERVER_PORT:0`)  |
-| additional-service | случайный (`SERVER_PORT:0`)  |
-| stats-server       | случайный (`SERVER_PORT:0`)  |
+| Сервис              | Порт                        |
+|---------------------|-----------------------------|
+| discovery-server    | 8761 (фиксированный)        |
+| gateway-server      | 8080 (фиксированный)        |
+| config-server       | случайный (`SERVER_PORT:0`) |
+| user-service        | случайный (`SERVER_PORT:0`) |
+| event-service       | случайный (`SERVER_PORT:0`) |
+| request-service     | случайный (`SERVER_PORT:0`) |
+| compilation-service | случайный (`SERVER_PORT:0`) |
+| stats-server        | случайный (`SERVER_PORT:0`) |
 
 Все порты переопределяются переменной окружения `SERVER_PORT`.
 Адрес Eureka — переменной `EUREKA_URL` (по умолчанию `http://localhost:8761/eureka/`).
@@ -100,20 +100,20 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 
 Специфичные маршруты имеют меньший `order` и проверяются раньше общих префиксов.
 
-| Путь                                                                | order | Сервис             |
-|---------------------------------------------------------------------|-------|--------------------|
-| `/users/*/requests`, `/users/*/requests/**`                         | 5     | request-service    |
-| `/user/*/event/*/like`, `/user/*/event/*/dislike`                   | 5     | additional-service |
-| `/users/*/events`, `/users/*/events/**`                             | 5     | event-service      |
-| `/admin/users`, `/admin/users/**`                                   | 10    | user-service       |
-| `/admin/events/**`                                                  | 10    | event-service      |
-| `/admin/categories/**`                                              | 10    | additional-service |
-| `/admin/compilations/**`                                            | 10    | additional-service |
-| `/users`, `/users/**`                                               | 100   | user-service       |
-| `/events`, `/events/**`                                             | 100   | event-service      |
-| `/categories/**`                                                    | 100   | additional-service |
-| `/compilations/**`                                                  | 100   | additional-service |
-| `/hit`, `/stats`, `/stats/**`                                       | 100   | stats-server       |
+| Путь                                              | order | Сервис              |
+|---------------------------------------------------|-------|---------------------|
+| `/users/*/requests`, `/users/*/requests/**`       | 5     | request-service     |
+| `/user/*/event/*/like`, `/user/*/event/*/dislike` | 5     | compilation-service |
+| `/users/*/events`, `/users/*/events/**`           | 5     | event-service       |
+| `/admin/users`, `/admin/users/**`                 | 10    | user-service        |
+| `/admin/events/**`                                | 10    | event-service       |
+| `/admin/categories/**`                            | 10    | compilation-service |
+| `/admin/compilations/**`                          | 10    | compilation-service |
+| `/users`, `/users/**`                             | 100   | user-service        |
+| `/events`, `/events/**`                           | 100   | event-service       |
+| `/categories/**`                                  | 100   | compilation-service |
+| `/compilations/**`                                | 100   | compilation-service |
+| `/hit`, `/stats`, `/stats/**`                     | 100   | stats-server        |
 
 Запросы заявок конкретного события (`GET|PATCH /users/{userId}/events/{eventId}/requests`)
 обслуживает `event-service`: он проверяет владельца события и делегирует работу в `request-service`.
@@ -124,10 +124,10 @@ Docker используется **только для баз данных**, с�
 
 `docker-compose.yml` поднимает два контейнера PostgreSQL (пользователь `postgres`, пароль `password`):
 
-| Контейнер  | Базы данных                                                          | Порт на хосте |
-|------------|----------------------------------------------------------------------|---------------|
-| `ewm-db`   | `ewm_user_db`, `ewm_event_db`, `ewm_request_db`, `ewm_additional_db` | 5432          |
-| `stats-db` | `ewm_stats_db`                                                       | 5433          |
+| Контейнер  | Базы данных                                                        | Порт на хосте |
+|------------|--------------------------------------------------------------------|---------------|
+| `ewm-db`   | `ewm_user_db`, `ewm_event_db`, `ewm_request_db`, `ewm_compilation` | 5432          |
+| `stats-db` | `ewm_stats_db`                                                     | 5433          |
 
 Базы микросервисов создаются скриптом `docker/init-databases.sql`, который монтируется в
 `docker-entrypoint-initdb.d` контейнера `ewm-db` и выполняется при первой инициализации данных.
@@ -150,19 +150,19 @@ java -jar stats/stats-server/target/stats-server-0.0.1-SNAPSHOT.jar
 java -jar core/user-service/target/user-service-0.0.1-SNAPSHOT.jar
 java -jar core/event-service/target/event-service-0.0.1-SNAPSHOT.jar
 java -jar core/request-service/target/request-service-0.0.1-SNAPSHOT.jar
-java -jar core/additional-service/target/additional-service-0.0.1-SNAPSHOT.jar
+java -jar core/compilation-service/target/compilation-service-0.0.1-SNAPSHOT.jar
 java -jar infra/gateway-server/target/gateway-server-0.0.1-SNAPSHOT.jar
 ```
 
 Каждый сервис подключается к своей базе:
 
-| Сервис             | JDBC URL                                             |
-|--------------------|------------------------------------------------------|
-| user-service       | `jdbc:postgresql://localhost:5432/ewm_user_db`        |
-| event-service      | `jdbc:postgresql://localhost:5432/ewm_event_db`       |
-| request-service    | `jdbc:postgresql://localhost:5432/ewm_request_db`     |
-| additional-service | `jdbc:postgresql://localhost:5432/ewm_additional_db`  |
-| stats-server       | `jdbc:postgresql://localhost:5433/ewm_stats_db`       |
+| Сервис              | JDBC URL                                           |
+|---------------------|----------------------------------------------------|
+| user-service        | `jdbc:postgresql://localhost:5432/ewm_user_db`     |
+| event-service       | `jdbc:postgresql://localhost:5432/ewm_event_db`    |
+| request-service     | `jdbc:postgresql://localhost:5432/ewm_request_db`  |
+| compilation-service | `jdbc:postgresql://localhost:5432/ewm_compilation` |
+| stats-server        | `jdbc:postgresql://localhost:5433/ewm_stats_db`    |
 
 Проверка:
 
@@ -199,7 +199,7 @@ services:
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait
 java -jar core/user-service/target/user-service-0.0.1-SNAPSHOT.jar \
      --spring.datasource.url=jdbc:postgresql://localhost:5434/ewm_user_db
-# аналогично для event-service, request-service и additional-service (каждый со своей базой в URL)
+# аналогично для event-service, request-service и compilation-service (каждый со своей базой в URL)
 ```
 
 Без этого флага сервисы ищут базы на `localhost:5432`, то есть на вашем локальном PostgreSQL.

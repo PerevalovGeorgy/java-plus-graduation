@@ -5,8 +5,6 @@ import ru.practicum.gateway.event.dto.EventFullDto;
 import ru.practicum.gateway.event.dto.EventShortDto;
 import ru.practicum.gateway.event.dto.LocationDto;
 import ru.practicum.gateway.event.dto.NewEventDto;
-import ru.practicum.gateway.event.dto.UpdateEventAdminRequest;
-import ru.practicum.gateway.event.dto.UpdateEventUserRequest;
 import ru.practicum.gateway.event.model.Event;
 import ru.practicum.gateway.event.model.EventState;
 import ru.practicum.gateway.event.model.Location;

@@ -7,7 +7,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
-import ru.practicum.gateway.request.controller.PrivateRequestController;
 import ru.practicum.gateway.request.dto.ParticipationRequestDto;
 import ru.practicum.gateway.request.model.RequestStatus;
 import ru.practicum.gateway.request.service.PrivateRequestService;

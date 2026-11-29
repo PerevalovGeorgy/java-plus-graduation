@@ -15,7 +15,7 @@
     <description>Общие DTO, исключения и клиентские контракты EWM-сервисов</description>
 
     <dependencies>
-        <!-- web без сервлет-контейнера: нужны только аннотации MVC для GlobalExceptionHandler -->
+
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-web</artifactId>
@@ -33,7 +33,7 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
-        <!-- сигнатуры MVC-исключений ссылаются на ServletException -->
+
         <dependency>
             <groupId>jakarta.servlet</groupId>
             <artifactId>jakarta.servlet-api</artifactId>

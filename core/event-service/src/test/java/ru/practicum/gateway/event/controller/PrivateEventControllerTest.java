@@ -9,7 +9,6 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import ru.practicum.gateway.category.dto.CategoryDto;
-import ru.practicum.gateway.event.controller.PrivateEventController;
 import ru.practicum.gateway.event.dto.*;
 import ru.practicum.gateway.event.model.EventState;
 import ru.practicum.gateway.event.service.PrivateEventService;

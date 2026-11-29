@@ -9,19 +9,19 @@
 
 ```
 infra/
-  discovery-server   — Eureka Server (реестр сервисов), порт 8761
-  config-server      — Spring Cloud Config Server (native-профиль), порт 8888
-  gateway-server     — Spring Cloud Gateway, порт 8080 (единая точка входа)
+  discovery-server   — Eureka Server (реестр сервисов), фиксированный порт 8761
+  config-server      — Spring Cloud Config Server (native-профиль), случайный порт
+  gateway-server     — Spring Cloud Gateway, фиксированный порт 8080 (единая точка входа)
 core/
   ewm-common         — общие DTO, исключения и GlobalExceptionHandler
-  user-service       — пользователи, порт 8081
-  event-service      — события, порт 8082
-  request-service    — заявки на участие, порт 8083
-  additional-service — категории, подборки, оценки, порт 8084
+  user-service       — пользователи, случайный порт
+  event-service      — события, случайный порт
+  request-service    — заявки на участие, случайный порт
+  additional-service — категории, подборки, оценки, случайный порт
 stats/
   stats-dto          — DTO сервиса статистики
   stats-client       — HTTP-клиент и автоконфигурация для event-service
-  stats-server       — сервис статистики, порт 9090
+  stats-server       — сервис статистики, случайный порт
 ```
 
 Сервисные имена (service-id) в Eureka: `discovery-server`, `config-server`, `gateway-server`,
@@ -82,16 +82,16 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 
 ## Порты
 
-| Сервис             | Порт |
-|--------------------|------|
-| gateway-server     | 8080 |
-| discovery-server   | 8761 |
-| config-server      | 8888 |
-| user-service       | 8081 |
-| event-service      | 8082 |
-| request-service    | 8083 |
-| additional-service | 8084 |
-| stats-server       | 9090 |
+| Сервис             | Порт                         |
+|--------------------|------------------------------|
+| discovery-server   | 8761 (фиксированный)         |
+| gateway-server     | 8080 (фиксированный)         |
+| config-server      | случайный (`SERVER_PORT:0`)  |
+| user-service       | случайный (`SERVER_PORT:0`)  |
+| event-service      | случайный (`SERVER_PORT:0`)  |
+| request-service    | случайный (`SERVER_PORT:0`)  |
+| additional-service | случайный (`SERVER_PORT:0`)  |
+| stats-server       | случайный (`SERVER_PORT:0`)  |
 
 Все порты переопределяются переменной окружения `SERVER_PORT`.
 Адрес Eureka — переменной `EUREKA_URL` (по умолчанию `http://localhost:8761/eureka/`).
@@ -168,6 +168,7 @@ java -jar infra/gateway-server/target/gateway-server-0.0.1-SNAPSHOT.jar
 
 ```bash
 curl http://localhost:8761/eureka/apps        # список зарегистрированных сервисов
+curl http://localhost:8761/eureka/apps        # список сервисов и их фактических портов
 curl http://localhost:8080/categories         # запрос через gateway
 curl -X POST http://localhost:8080/hit -H 'Content-Type: application/json' \
      -d '{"app":"ewm-main-service","uri":"/events","ip":"127.0.0.1","timestamp":"2024-06-15 12:00:00"}'

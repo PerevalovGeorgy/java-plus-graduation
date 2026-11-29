@@ -1,5 +1,3 @@
-# Docker используется только для баз данных.
-# Сами сервисы запускаются локально из собранных jar-файлов (см. README).
 services:
   stats-db:
     image: postgres:16.1
@@ -18,13 +16,16 @@ services:
   ewm-db:
     image: postgres:16.1
     environment:
-      POSTGRES_DB: ewm_main_db
+      # Служебная БД по умолчанию: сервисы используют базы из init-databases.sql
+      POSTGRES_DB: postgres
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
     ports:
       - "5432:5432"
+    volumes:
+      - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ewm_main_db"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 10

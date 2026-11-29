@@ -2,6 +2,8 @@
 
 Приложение разбито на модули и запускается как набор микросервисов под управлением Eureka,
 с централизованной конфигурацией (Spring Cloud Config) и единой точкой входа (Spring Cloud Gateway).
+Межсервисное взаимодействие построено на OpenFeign с защитой вызовов через Resilience4j
+(CircuitBreaker + fallback).
 
 ## Структура проекта
 
@@ -11,39 +13,110 @@ infra/
   config-server      — Spring Cloud Config Server (native-профиль), порт 8888
   gateway-server     — Spring Cloud Gateway, порт 8080 (единая точка входа)
 core/
-  main-service       — основной сервис (пользователи, события, категории, подборки, заявки, рейтинги)
+  ewm-common         — общие DTO, исключения и GlobalExceptionHandler
+  user-service       — пользователи, порт 8081
+  event-service      — события, порт 8082
+  request-service    — заявки на участие, порт 8083
+  additional-service — категории, подборки, оценки, порт 8084
 stats/
   stats-dto          — DTO сервиса статистики
-  stats-client       — HTTP-клиент и автоконфигурация для main-service
+  stats-client       — HTTP-клиент и автоконфигурация для event-service
   stats-server       — сервис статистики, порт 9090
 ```
 
 Сервисные имена (service-id) в Eureka: `discovery-server`, `config-server`, `gateway-server`,
-`main-service`, `stats-server`.
+`user-service`, `event-service`, `request-service`, `additional-service`, `stats-server`.
 
 ## Как это работает
 
 1. `discovery-server` поднимается первым — он не регистрируется сам в себе.
-2. `config-server` регистрируется в Eureka и раздаёт конфигурацию из `infra/config-server/src/main/resources/config/<service-id>.properties`.
-3. Остальные сервисы при старте указывают `spring.config.import=configserver:` и `spring.cloud.config.discovery.enabled=true`,
-   поэтому адрес config-server они находят через Eureka (жёстко зашитый хост не нужен).
-4. `gateway-server` маршрутизирует запросы по `lb://main-service` и `lb://stats-server`:
-   `/admin/**`, `/users`, `/users/**`, `/events/**`, `/categories/**`, `/compilations/**`, `/user/**` → main-service;
-   `/hit` и `/stats`, `/stats/**` → stats-server. Дополнительно включён `discovery.locator`,
-   поэтому каждый сервис доступен по своему service-id (например, `/stats-server/...`).
+2. `config-server` регистрируется в Eureka и раздаёт конфигурацию из
+   `infra/config-server/src/main/resources/config/<service-id>.properties`.
+3. Остальные сервисы при старте указывают `spring.config.import=configserver:` и
+   `spring.cloud.config.discovery.enabled=true`, поэтому адрес config-server находят через Eureka
+   (жёстко зашитый хост не нужен).
+4. `gateway-server` маршрутизирует запросы по `lb://<service-id>` (см. таблицу маршрутов ниже).
+   Дополнительно включён `discovery.locator`, поэтому каждый сервис доступен по своему service-id
+   (например, `/stats-server/...`).
+
+### Кто с кем общается
+
+| Сервис             | Внешние зависимости                                                                   |
+|--------------------|---------------------------------------------------------------------------------------|
+| user-service       | нет                                                                                   |
+| event-service      | `additional-service` (категории, оценки), `request-service` (заявки), `stats-server`   |
+| request-service    | `event-service` (валидация события), `user-service` (валидация пользователя)           |
+| additional-service | `event-service` (события для подборок и проверка категории), `user-service` (участники) |
+
+Внутренние эндпоинты (их вызывают только Feign-клиенты сервисов):
+
+| Эндпоинт                                                          | Сервис             | Назначение                     |
+|-------------------------------------------------------------------|--------------------|--------------------------------|
+| `GET /internal/users/{id}`, `GET /internal/users?ids=`            | user-service       | сведения о пользователе(ях)    |
+| `GET /internal/events/{id}`                                       | event-service      | полные данные события          |
+| `GET /internal/events/short?ids=`, `/published?ids=`              | event-service      | краткие данные событий         |
+| `GET /internal/events/exists?categoryId=`                         | event-service      | есть ли события в категории    |
+| `GET /internal/requests/count?eventIds=`                          | request-service    | число подтверждённых заявок    |
+| `GET /internal/requests/event/{eventId}`                          | request-service    | заявки события                 |
+| `PATCH /internal/requests/status`                                 | request-service    | смена статусов заявок          |
+| `GET /internal/categories/{id}`, `GET /internal/categories?ids=`  | additional-service | категории                      |
+| `GET /internal/ratings?eventIds=`, `/internal/ratings/{eventId}`  | additional-service | суммы оценок событий           |
+
+Feign-клиенты используют CircuitBreaker `remoteServices`: при недоступности сервиса возвращается
+безопасное значение (пустой список, `false`, `null`), поэтому деградация одного сервиса не роняет
+остальные. Ответы 404/400/409 удалённого сервиса пробрасываются клиенту как есть (исключены из
+подсчёта ошибок через `ignore-exceptions`), а сетевые сбои превращаются в 503. Для вызовов
+статистики в `event-service` дополнительно настроены CircuitBreaker и Retry с именем `stats`.
+
+Ответы удалённых сервисов в доменные исключения переводит единственный компонент —
+`ApiErrorDecoder`; `RemoteCalls` оставлен только как страховка от транспортных сбоев Feign.
+Таймауты Feign ограничены (`connect-timeout=1000`, `read-timeout=3000`), потому что обогащение
+события делает несколько последовательных удалённых вызовов.
+
+Feign-клиенты и их конфигурация (`ru.practicum.gateway.client`) объявлены в каждом сервисе
+отдельно: в JVM конкретного сервиса попадает только нужный набор клиентов, поэтому одинаковые
+имена классов в разных модулях не конфликтуют. В качестве HTTP-клиента используется Apache
+HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не поддерживает метод PATCH,
+которым event-service меняет статусы заявок.
+
 
 ## Порты
 
-| Сервис           | Порт                     |
-|------------------|--------------------------|
-| gateway-server   | 8080                     |
-| discovery-server | 8761                     |
-| config-server    | 8888                     |
-| stats-server     | 9090                     |
-| main-service     | случайный (`server.port=0`) |
+| Сервис             | Порт |
+|--------------------|------|
+| gateway-server     | 8080 |
+| discovery-server   | 8761 |
+| config-server      | 8888 |
+| user-service       | 8081 |
+| event-service      | 8082 |
+| request-service    | 8083 |
+| additional-service | 8084 |
+| stats-server       | 9090 |
 
 Все порты переопределяются переменной окружения `SERVER_PORT`.
 Адрес Eureka — переменной `EUREKA_URL` (по умолчанию `http://localhost:8761/eureka/`).
+
+### Маршруты gateway
+
+Специфичные маршруты имеют меньший `order` и проверяются раньше общих префиксов.
+
+| Путь                                                                | order | Сервис             |
+|---------------------------------------------------------------------|-------|--------------------|
+| `/users/*/requests`, `/users/*/requests/**`                         | 5     | request-service    |
+| `/user/*/event/*/like`, `/user/*/event/*/dislike`                   | 5     | additional-service |
+| `/users/*/events`, `/users/*/events/**`                             | 5     | event-service      |
+| `/admin/users`, `/admin/users/**`                                   | 10    | user-service       |
+| `/admin/events/**`                                                  | 10    | event-service      |
+| `/admin/categories/**`                                              | 10    | additional-service |
+| `/admin/compilations/**`                                            | 10    | additional-service |
+| `/users`, `/users/**`                                               | 100   | user-service       |
+| `/events`, `/events/**`                                             | 100   | event-service      |
+| `/categories/**`                                                    | 100   | additional-service |
+| `/compilations/**`                                                  | 100   | additional-service |
+| `/hit`, `/stats`, `/stats/**`                                       | 100   | stats-server       |
+
+Запросы заявок конкретного события (`GET|PATCH /users/{userId}/events/{eventId}/requests`)
+обслуживает `event-service`: он проверяет владельца события и делегирует работу в `request-service`.
 
 ## Запуск
 
@@ -51,10 +124,17 @@ Docker используется **только для баз данных**, с�
 
 `docker-compose.yml` поднимает два контейнера PostgreSQL (пользователь `postgres`, пароль `password`):
 
-| Контейнер  | База данных    | Порт на хосте |
-|------------|----------------|---------------|
-| `ewm-db`   | `ewm_main_db`  | 5432          |
-| `stats-db` | `ewm_stats_db` | 5433          |
+| Контейнер  | Базы данных                                                          | Порт на хосте |
+|------------|----------------------------------------------------------------------|---------------|
+| `ewm-db`   | `ewm_user_db`, `ewm_event_db`, `ewm_request_db`, `ewm_additional_db` | 5432          |
+| `stats-db` | `ewm_stats_db`                                                       | 5433          |
+
+Базы микросервисов создаются скриптом `docker/init-databases.sql`, который монтируется в
+`docker-entrypoint-initdb.d` контейнера `ewm-db` и выполняется при первой инициализации данных.
+Схемы таблиц каждый сервис создаёт сам (`spring.sql.init.mode=always` + `classpath:schema.sql`).
+
+> Данные PostgreSQL хранятся в контейнере `ewm-db`. Если контейнер остался от предыдущей версии
+> проекта (там была только одна база), пересоздайте его: `docker compose down -v`.
 
 ```bash
 # 1. Собрать jar-файлы
@@ -67,12 +147,22 @@ docker compose up -d --wait
 java -jar infra/discovery-server/target/discovery-server-0.0.1-SNAPSHOT.jar
 java -jar infra/config-server/target/config-server-0.0.1-SNAPSHOT.jar
 java -jar stats/stats-server/target/stats-server-0.0.1-SNAPSHOT.jar
-java -jar core/main-service/target/main-service-0.0.1-SNAPSHOT.jar
+java -jar core/user-service/target/user-service-0.0.1-SNAPSHOT.jar
+java -jar core/event-service/target/event-service-0.0.1-SNAPSHOT.jar
+java -jar core/request-service/target/request-service-0.0.1-SNAPSHOT.jar
+java -jar core/additional-service/target/additional-service-0.0.1-SNAPSHOT.jar
 java -jar infra/gateway-server/target/gateway-server-0.0.1-SNAPSHOT.jar
 ```
 
-`main-service` подключается к `jdbc:postgresql://localhost:5432/ewm_main_db`,
-`stats-server` — к `jdbc:postgresql://localhost:5433/ewm_stats_db`.
+Каждый сервис подключается к своей базе:
+
+| Сервис             | JDBC URL                                             |
+|--------------------|------------------------------------------------------|
+| user-service       | `jdbc:postgresql://localhost:5432/ewm_user_db`        |
+| event-service      | `jdbc:postgresql://localhost:5432/ewm_event_db`       |
+| request-service    | `jdbc:postgresql://localhost:5432/ewm_request_db`     |
+| additional-service | `jdbc:postgresql://localhost:5432/ewm_additional_db`  |
+| stats-server       | `jdbc:postgresql://localhost:5433/ewm_stats_db`       |
 
 Проверка:
 
@@ -106,11 +196,12 @@ services:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait
-java -jar core/main-service/target/main-service-0.0.1-SNAPSHOT.jar \
-     --spring.datasource.url=jdbc:postgresql://localhost:5434/ewm_main_db
+java -jar core/user-service/target/user-service-0.0.1-SNAPSHOT.jar \
+     --spring.datasource.url=jdbc:postgresql://localhost:5434/ewm_user_db
+# аналогично для event-service, request-service и additional-service (каждый со своей базой в URL)
 ```
 
-Без этого флага `main-service` ищет базу на `localhost:5432`, то есть на вашем локальном PostgreSQL.
+Без этого флага сервисы ищут базы на `localhost:5432`, то есть на вашем локальном PostgreSQL.
 Тег `!override` требует Docker Compose 2.24+.
 
 ## Тесты
@@ -119,17 +210,12 @@ java -jar core/main-service/target/main-service-0.0.1-SNAPSHOT.jar \
 mvn test
 ```
 
-Тестовые профили отключают config-server и Eureka (`spring.cloud.config.enabled=false`, `eureka.client.enabled=false`).
-
-Демонстрационные данные (`core/main-service/src/main/resources/demo-data.sql`) не загружаются
-автоматически — при необходимости файл можно выполнить вручную:
-
-```bash
-psql -h localhost -U postgres -d ewm_main_db -f core/main-service/src/main/resources/demo-data.sql
-```
+Тестовые профили отключают config-server и Eureka (`spring.cloud.config.enabled=false`,
+`eureka.client.enabled=false`), а Feign-клиенты в unit-тестах мокаются.
 
 ## Спецификации
 
-- `ewm-main-service-spec.json` — API основного сервиса
+- `ewm-main-service-spec.json` — API, публикуемое через gateway (порт 8080)
 - `ewm-stats-service-spec.json` — API сервиса статистики
 - `postman/feature.json` — коллекция Postman (baseUrl `http://localhost:8080`)
+

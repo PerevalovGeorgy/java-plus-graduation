@@ -1,0 +1,18 @@
+# Сборочные артефакты Maven — внутри образа проект пересобирается с нуля.
+**/target/
+!**/src/
+
+# Инструменты разработчика и служебные файлы.
+.git
+.gitignore
+.idea
+.vscode
+.github
+*.iml
+*.log
+docs/
+postman/
+
+# Локальные overlay-файлы и редакторские заметки.
+docker-compose.local.yml
+README.md

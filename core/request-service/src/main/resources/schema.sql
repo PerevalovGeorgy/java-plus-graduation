@@ -24,3 +24,7 @@ DROP INDEX IF EXISTS uq_participation_requests_event_requester;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_participation_requests_active_event_requester
     ON participation_requests (event_id, requester_id)
     WHERE status <> 'CANCELED';
+
+CREATE TABLE IF NOT EXISTS event_participation_locks (
+    event_id BIGINT PRIMARY KEY
+);

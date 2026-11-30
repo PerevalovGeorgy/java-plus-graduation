@@ -18,6 +18,7 @@ import ru.practicum.gateway.request.model.ParticipationRequest;
 import ru.practicum.gateway.request.model.RequestStatus;
 import ru.practicum.gateway.request.provider.EventProvider;
 import ru.practicum.gateway.request.provider.UserProvider;
+import ru.practicum.gateway.request.repository.EventParticipationLockRepository;
 import ru.practicum.gateway.request.repository.ParticipationRequestRepository;
 
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import java.util.List;
 public class PrivateRequestService {
 
     private final ParticipationRequestRepository requestRepository;
+    private final EventParticipationLockRepository eventLockRepository;
     private final UserProvider userProvider;
     private final EventProvider eventProvider;
 
@@ -70,6 +72,8 @@ public class PrivateRequestService {
         if (userId.equals(event.initiatorId())) {
             throw new ConflictException("Event initiator cannot participate in own event");
         }
+
+        lockEvent(eventId);
 
         if (requestRepository.existsByEventIdAndRequesterIdAndStatusNot(
                 eventId, userId, RequestStatus.CANCELED)) {
@@ -115,6 +119,8 @@ public class PrivateRequestService {
     @Transactional
     public EventRequestStatusUpdateResult updateStatuses(RequestStatusUpdateCommand command) {
         log.info("Changing request statuses for event {}: {}", command.eventId(), command.status());
+
+        lockEvent(command.eventId());
 
         List<Long> requestIds = command.requestIds() == null ? List.of() : command.requestIds();
         List<ParticipationRequest> requests =
@@ -171,4 +177,16 @@ public class PrivateRequestService {
                 .rejectedRequests(rejected)
                 .build();
     }
+
+    /**
+     * Берёт блокировку события на время текущей транзакции: снимается при commit или rollback.
+     * Строка создаётся при первом обращении, поэтому блокировка работает и для новых событий.
+     */
+    private void lockEvent(Long eventId) {
+        eventLockRepository.createIfAbsent(eventId);
+        eventLockRepository.findForUpdate(eventId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Event lock row for event " + eventId + " was not created"));
+    }
+
 }

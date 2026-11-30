@@ -59,7 +59,23 @@ public class EventEnricher {
         if (events == null || events.isEmpty()) {
             return List.of();
         }
-        Enrichment enrichment = load(events);
+        return toShortDtos(events, load(events));
+    }
+
+    /**
+     * Обогащает уже отобранную страницу событиями данными, которые сервис получил
+     * при фильтрации и сортировке: повторные запросы в соседние сервисы не выполняются.
+     */
+    public List<EventShortDto> toShortDtos(List<Event> events,
+                                           Map<Long, Long> confirmedRequests,
+                                           Map<Long, Long> views) {
+        if (events == null || events.isEmpty()) {
+            return List.of();
+        }
+        return toShortDtos(events, load(events, confirmedRequests, views));
+    }
+
+    private List<EventShortDto> toShortDtos(List<Event> events, Enrichment enrichment) {
         return events.stream()
                 .map(event -> {
                     EventShortDto dto = EventMapper.toEventShortDto(event,
@@ -75,15 +91,24 @@ public class EventEnricher {
 
     private Enrichment load(List<Event> events) {
         List<Long> eventIds = events.stream().map(Event::getId).toList();
+        return load(events,
+                requestProvider.getConfirmedCounts(eventIds),
+                statsGateway.getViews(eventIds));
+    }
+
+    private Enrichment load(List<Event> events,
+                            Map<Long, Long> confirmedRequests,
+                            Map<Long, Long> views) {
         List<Long> userIds = events.stream().map(Event::getInitiatorId).distinct().toList();
         List<Long> categoryIds = events.stream().map(Event::getCategoryId).distinct().toList();
+        List<Long> eventIds = events.stream().map(Event::getId).toList();
 
         return new Enrichment(
                 userProvider.getUsers(userIds),
                 categoryProvider.getCategories(categoryIds),
-                requestProvider.getConfirmedCounts(eventIds),
+                confirmedRequests == null ? Map.of() : confirmedRequests,
                 ratingProvider.getRatings(eventIds),
-                statsGateway.getViews(eventIds)
+                views == null ? Map.of() : views
         );
     }
 

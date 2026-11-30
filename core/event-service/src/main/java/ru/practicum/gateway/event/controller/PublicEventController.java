@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.practicum.gateway.event.dto.EventFullDto;
 import ru.practicum.gateway.event.dto.EventShortDto;
+import ru.practicum.gateway.event.service.PublicEventSearchParams;
 import ru.practicum.gateway.event.service.PublicEventService;
 import ru.practicum.gateway.event.service.StatsGateway;
 
@@ -43,7 +44,7 @@ public class PublicEventController {
                         "onlyAvailable={}, sort={}, from={}, size={}",
                 text, categories, paid, rangeStart, rangeEnd, onlyAvailable, sort, from, size);
         saveHit(request);
-        return eventService.getEvents(
+        return eventService.getEvents(new PublicEventSearchParams(
                 text,
                 categories,
                 paid,
@@ -53,7 +54,7 @@ public class PublicEventController {
                 sort,
                 from,
                 size
-        );
+        ));
     }
 
     @GetMapping("/{id}")

@@ -5,7 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.practicum.gateway.event.dto.EventFullDto;
 import ru.practicum.gateway.event.dto.EventRequestStatusUpdateRequest;
 import ru.practicum.gateway.event.dto.EventShortDto;
@@ -34,7 +34,6 @@ import java.util.Map;
 @Service
 @Slf4j
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class PrivateEventService {
 
     private final EventRepository eventRepository;
@@ -42,6 +41,7 @@ public class PrivateEventService {
     private final CategoryProvider categoryProvider;
     private final RequestProvider requestProvider;
     private final EventEnricher eventEnricher;
+    private final TransactionTemplate transactionTemplate;
 
     /**
      * Получение событий, добавленных текущим пользователем
@@ -57,9 +57,10 @@ public class PrivateEventService {
     }
 
     /**
-     * Добавление нового события
+     * Добавление нового события.
+     * Внешние проверки выполняются до открытия транзакции, а данные из соседних сервисов
+     * для ответа запрашиваются после её завершения — соединение с БД не удерживается на время HTTP-вызовов.
      */
-    @Transactional
     public EventFullDto createEvent(Long userId, NewEventDto newEventDto) {
         log.info("Creating new event for user: {}", userId);
 
@@ -71,7 +72,7 @@ public class PrivateEventService {
         }
 
         Event event = EventMapper.toEntity(newEventDto, newEventDto.getCategory(), userId);
-        Event saved = eventRepository.save(event);
+        Event saved = transactionTemplate.execute(status -> eventRepository.save(event));
 
         log.info("Event created with id: {}", saved.getId());
         return eventEnricher.toFullDto(saved);
@@ -89,14 +90,38 @@ public class PrivateEventService {
     }
 
     /**
-     * Изменение события добавленного текущим пользователем
+     * Изменение события добавленного текущим пользователем.
+     * Проверка категории и загрузка данных для ответа выполняются вне транзакции,
+     * внутри неё остаются только чтение и сохранение события.
      */
-    @Transactional
     public EventFullDto updateEvent(Long userId, Long eventId, UpdateEventUserRequest updateRequest) {
         log.info("Updating event {} for user {}", eventId, userId);
 
         userProvider.getUser(userId);
 
+        Long categoryId = null;
+        if (updateRequest.getCategory() != null) {
+            categoryProvider.getCategory(updateRequest.getCategory());
+            categoryId = updateRequest.getCategory();
+        }
+
+        if (updateRequest.getEventDate() != null
+                && updateRequest.getEventDate().isBefore(LocalDateTime.now().plusHours(2))) {
+            throw new BadRequestException("Event date must be at least 2 hours from now");
+        }
+
+        Long newCategoryId = categoryId;
+        Event updated = transactionTemplate.execute(status ->
+                updateEventInTransaction(eventId, userId, updateRequest, newCategoryId));
+
+        log.info("Event {} updated", eventId);
+        return eventEnricher.toFullDto(updated);
+    }
+
+    private Event updateEventInTransaction(Long eventId,
+                                           Long userId,
+                                           UpdateEventUserRequest updateRequest,
+                                           Long categoryId) {
         Event event = getEventOfInitiator(eventId, userId);
 
         if (event.getState() != EventState.PENDING && event.getState() != EventState.CANCELED) {
@@ -105,34 +130,15 @@ public class PrivateEventService {
 
         if (updateRequest.getStateAction() != null) {
             switch (updateRequest.getStateAction()) {
-                case "SEND_TO_REVIEW":
-                    event.setState(EventState.PENDING);
-                    break;
-                case "CANCEL_REVIEW":
-                    event.setState(EventState.CANCELED);
-                    break;
-                default:
-                    throw new BadRequestException("Unknown state action: " + updateRequest.getStateAction());
+                case "SEND_TO_REVIEW" -> event.setState(EventState.PENDING);
+                case "CANCEL_REVIEW" -> event.setState(EventState.CANCELED);
+                default -> throw new BadRequestException(
+                        "Unknown state action: " + updateRequest.getStateAction());
             }
         }
 
-        Long categoryId = null;
-        if (updateRequest.getCategory() != null) {
-            categoryProvider.getCategory(updateRequest.getCategory());
-            categoryId = updateRequest.getCategory();
-        }
-
         EventUpdateMapper.updateEventFromRequest(event, updateRequest, categoryId);
-
-        if (updateRequest.getEventDate() != null
-                && event.getEventDate().isBefore(LocalDateTime.now().plusHours(2))) {
-            throw new BadRequestException("Event date must be at least 2 hours from now");
-        }
-
-        Event updated = eventRepository.save(event);
-        log.info("Event {} updated", eventId);
-
-        return eventEnricher.toFullDto(updated);
+        return eventRepository.save(event);
     }
 
     /**
@@ -148,9 +154,10 @@ public class PrivateEventService {
     }
 
     /**
-     * Изменение статуса (подтверждена, отменена) заявок на участие в событии
+     * Изменение статуса (подтверждена, отменена) заявок на участие в событии.
+     * Событие только читается, а изменение заявок выполняет request-service,
+     * поэтому транзакция здесь не открывается — HTTP-вызов не удерживает соединение с БД.
      */
-    @Transactional
     public EventRequestStatusUpdateResult changeRequestStatus(
             Long userId, Long eventId, EventRequestStatusUpdateRequest request) {
 

@@ -82,19 +82,30 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 
 ## Порты
 
-| Сервис              | Порт                        |
-|---------------------|-----------------------------|
-| discovery-server    | 8761 (фиксированный)        |
-| gateway-server      | 8080 (фиксированный)        |
-| config-server       | случайный (`SERVER_PORT:0`) |
-| user-service        | случайный (`SERVER_PORT:0`) |
-| event-service       | случайный (`SERVER_PORT:0`) |
-| request-service     | случайный (`SERVER_PORT:0`) |
-| compilation-service | случайный (`SERVER_PORT:0`) |
-| stats-server        | случайный (`SERVER_PORT:0`) |
+Приложения слушают случайный порт: в конфигурации стоит `server.port=${SERVER_PORT:0}`,
+операционная система выдаёт свободный порт, и сервис регистрируется в Eureka именно с ним.
+Поэтому ни gateway, ни Feign-клиенты не знают портов заранее — они разрешают адрес по service-id.
+Фиксированные порты остались только там, где адрес нужен до обращения к Eureka:
 
-Все порты переопределяются переменной окружения `SERVER_PORT`.
-Адрес Eureka — переменной `EUREKA_URL` (по умолчанию `http://localhost:8761/eureka/`).
+| Сервис              | Порт приложения                    | Порт actuator (`MANAGEMENT_PORT`) |
+|---------------------|------------------------------------|-----------------------------------|
+| discovery-server    | 8761 (фиксированный, `EUREKA_URL`) | 8761                              |
+| gateway-server      | 8080 (фиксированный, точка входа)  | 8080                              |
+| config-server       | случайный (`SERVER_PORT=0`)        | 8079                              |
+| user-service        | случайный (`SERVER_PORT=0`)        | 8091                              |
+| event-service       | случайный (`SERVER_PORT=0`)        | 8092                              |
+| request-service     | случайный (`SERVER_PORT=0`)        | 8093                              |
+| compilation-service | случайный (`SERVER_PORT=0`)        | 8094                              |
+| stats-server        | случайный (`SERVER_PORT=0`)        | 8095                              |
+
+Порт приложения переопределяется переменной `SERVER_PORT`, адрес Eureka — переменной `EUREKA_URL`
+(по умолчанию `http://localhost:8761/eureka/`).
+
+Actuator вынесен на отдельный фиксированный management-порт (`management.server.port`), потому что
+`healthcheck` не может угадать случайный порт приложения. Значения по умолчанию у сервисов разные,
+поэтому локальный запуск нескольких приложений из IDE тоже не конфликтует, а внутри compose у каждого
+контейнера свой сетевой namespace. Так как порт приложения заранее неизвестен, на хост публикуются
+только gateway (8080), Eureka (8761) и базы данных.
 
 ### Маршруты gateway
 
@@ -120,30 +131,96 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 
 ## Запуск
 
-Docker используется **только для баз данных**, сервисы запускаются локально из собранных jar-файлов.
+Весь проект (инфраструктура, сервисы и базы данных) поднимается одной командой — локально
+установленный JDK/Maven не нужен, достаточно Docker с BuildKit:
 
-`docker-compose.yml` поднимает два контейнера PostgreSQL (пользователь `postgres`, пароль `password`):
+```bash
+docker compose up -d --build --wait
+```
 
-| Контейнер  | Базы данных                                                        | Порт на хосте |
-|------------|--------------------------------------------------------------------|---------------|
-| `ewm-db`   | `ewm_user_db`, `ewm_event_db`, `ewm_request_db`, `ewm_compilation` | 5432          |
-| `stats-db` | `ewm_stats_db`                                                     | 5433          |
+Сборку образов выполняет multi-stage `Dockerfile` в корне проекта: в builder-стадии Maven
+собирает нужный модуль (`MODULE` — аргумент сборки), в runtime-стадию копируется только
+исполняемый jar. Один и тот же файл используется для всех сервисов:
+
+```bash
+docker build --build-arg MODULE=core/event-service -t ewm/event-service .
+```
+
+`docker-compose.yml` описывает все контейнеры (пользователь `postgres`, пароль `password`).
+Порт приложения у бизнес-сервисов случайный, поэтому на хост он не публикуется — снаружи
+сервисы доступны только через gateway; `healthcheck` обращается к actuator на management-порту:
+
+| Контейнер             | Назначение                                                         | Порт приложения | Actuator | На хосте |
+|-----------------------|--------------------------------------------------------------------|-----------------|----------|----------|
+| `discovery-server`    | Eureka (реестр сервисов)                                           | 8761            | 8761     | 8761     |
+| `config-server`       | Spring Cloud Config Server                                         | случайный       | 8079     | —        |
+| `gateway-server`      | единая точка входа                                                 | 8080            | 8080     | 8080     |
+| `user-service`        | пользователи                                                       | случайный       | 8091     | —        |
+| `event-service`       | события                                                            | случайный       | 8092     | —        |
+| `request-service`     | заявки на участие                                                  | случайный       | 8093     | —        |
+| `compilation-service` | категории, подборки, оценки                                        | случайный       | 8094     | —        |
+| `stats-server`        | статистика                                                         | случайный       | 8095     | —        |
+| `ewm-db`              | `ewm_user_db`, `ewm_event_db`, `ewm_request_db`, `ewm_compilation` | 5432            | —        | 5432     |
+| `stats-db`            | `ewm_stats_db`                                                     | 5432            | —        | 5433     |
+
+Порядок запуска обеспечивают `healthcheck` и `depends_on: condition: service_healthy`:
+`discovery-server` → `config-server` → остальные сервисы (каждый дополнительно ждёт свою БД).
+`gateway-server` ждёт только discovery- и config-server, поэтому стартует параллельно с бизнес-сервисами
+и начинает проксировать запросы, как только те зарегистрируются в Eureka.
+Внутри контейнеров `SERVER_PORT=0`: порт выдаёт ОС, сервис регистрирует в Eureka именно его,
+а `healthcheck` проверяет `/actuator/health` на фиксированном management-порту (`MANAGEMENT_PORT`).
 
 Базы микросервисов создаются скриптом `docker/init-databases.sql`, который монтируется в
 `docker-entrypoint-initdb.d` контейнера `ewm-db` и выполняется при первой инициализации данных.
 Схемы таблиц каждый сервис создаёт сам (`spring.sql.init.mode=always` + `classpath:schema.sql`).
 
-> Данные PostgreSQL хранятся в контейнере `ewm-db`. Если контейнер остался от предыдущей версии
-> проекта (там была только одна база), пересоздайте его: `docker compose down -v`.
+> Данные PostgreSQL хранятся в именованных томах `ewm-db-data` и `stats-db-data`.
+> Удалить данные и пересоздать базы: `docker compose down -v`.
+
+Внутри сети compose сервисы обращаются к базам по именам контейнеров — эти адреса передаются
+в переменной `SPRING_DATASOURCE_URL`:
+
+| Сервис              | JDBC URL                                           |
+|---------------------|----------------------------------------------------|
+| user-service        | `jdbc:postgresql://ewm-db:5432/ewm_user_db`        |
+| event-service       | `jdbc:postgresql://ewm-db:5432/ewm_event_db`       |
+| request-service     | `jdbc:postgresql://ewm-db:5432/ewm_request_db`     |
+| compilation-service | `jdbc:postgresql://ewm-db:5432/ewm_compilation`    |
+| stats-server        | `jdbc:postgresql://stats-db:5432/ewm_stats_db`     |
+
+Проверка:
 
 ```bash
-# 1. Собрать jar-файлы
+docker compose ps                             # все контейнеры в статусе healthy
+curl http://localhost:8761/eureka/apps        # сервисы и их реальные (случайные) порты
+curl http://localhost:8080/categories         # запрос через gateway
+curl -X POST http://localhost:8080/hit -H 'Content-Type: application/json' \
+     -d '{"app":"ewm-main-service","uri":"/events","ip":"127.0.0.1","timestamp":"2024-06-15 12:00:00"}'
+curl 'http://localhost:8080/stats?start=2000-01-01%2000:00:00&end=2100-01-01%2000:00:00'
+
+# health внутреннего сервиса: порт приложения неизвестен, а management-порт фиксирован
+docker compose exec event-service wget -qO- http://127.0.0.1:8092/actuator/health
+```
+
+Формат `timestamp` в теле запроса `/hit` — `yyyy-MM-dd HH:mm:ss`.
+
+Полезные команды:
+
+```bash
+docker compose logs -f event-service   # логи одного сервиса
+docker compose up -d --build           # пересобрать образы после изменений кода
+docker compose down                    # остановить всё (данные в томах сохраняются)
+docker compose down -v                 # остановить и удалить данные БД
+```
+
+### Локальный запуск сервисов без Docker
+
+Если сервисы нужно запускать из IDE, поднимите только базы, а приложения собирайте локально:
+
+```bash
+docker compose up -d --wait ewm-db stats-db
 mvn clean package -DskipTests
 
-# 2. Поднять базы данных и дождаться статуса healthy
-docker compose up -d --wait
-
-# 3. Запустить сервисы (каждый в своём терминале)
 java -jar infra/discovery-server/target/discovery-server-0.0.1-SNAPSHOT.jar
 java -jar infra/config-server/target/config-server-0.0.1-SNAPSHOT.jar
 java -jar stats/stats-server/target/stats-server-0.0.1-SNAPSHOT.jar
@@ -154,39 +231,24 @@ java -jar core/compilation-service/target/compilation-service-0.0.1-SNAPSHOT.jar
 java -jar infra/gateway-server/target/gateway-server-0.0.1-SNAPSHOT.jar
 ```
 
-Каждый сервис подключается к своей базе:
+В этом режиме используются значения по умолчанию из config-server: `jdbc:postgresql://localhost:5432/...`
+для основных сервисов и `jdbc:postgresql://localhost:5433/ewm_stats_db` для статистики.
 
-| Сервис              | JDBC URL                                           |
-|---------------------|----------------------------------------------------|
-| user-service        | `jdbc:postgresql://localhost:5432/ewm_user_db`     |
-| event-service       | `jdbc:postgresql://localhost:5432/ewm_event_db`    |
-| request-service     | `jdbc:postgresql://localhost:5432/ewm_request_db`  |
-| compilation-service | `jdbc:postgresql://localhost:5432/ewm_compilation` |
-| stats-server        | `jdbc:postgresql://localhost:5433/ewm_stats_db`    |
-
-Проверка:
+Порты приложений и локально случайные (фиксированы только `gateway-server` — 8080 и Eureka — 8761),
+а actuator отвечает на management-порту: config-server — 8079, user-service — 8091,
+event-service — 8092, request-service — 8093, compilation-service — 8094, stats-server — 8095.
+Если management-порт занят другим процессом, переопределите его переменной `MANAGEMENT_PORT`:
 
 ```bash
-curl http://localhost:8761/eureka/apps        # список зарегистрированных сервисов
-curl http://localhost:8761/eureka/apps        # список сервисов и их фактических портов
-curl http://localhost:8080/categories         # запрос через gateway
-curl -X POST http://localhost:8080/hit -H 'Content-Type: application/json' \
-     -d '{"app":"ewm-main-service","uri":"/events","ip":"127.0.0.1","timestamp":"2024-06-15 12:00:00"}'
-curl 'http://localhost:8080/stats?start=2000-01-01%2000:00:00&end=2100-01-01%2000:00:00'
+MANAGEMENT_PORT=9092 java -jar core/event-service/target/event-service-0.0.1-SNAPSHOT.jar
 ```
 
-Формат `timestamp` в теле запроса `/hit` — `yyyy-MM-dd HH:mm:ss`.
-
-Остановка баз данных:
-
-```bash
-docker compose down
-```
+Порт, который приложение получило от ОС, видно в логах (`Tomcat started on port ...`) и в Eureka.
 
 ### Если порт 5432 уже занят
 
 Если на машине работает локальный PostgreSQL, опубликуйте порт контейнера `ewm-db` на 5434 через
-локальный overlay-файл `docker-compose.local.yml` (он не коммитится в git):
+локальный overlay-файл `docker-compose.local.yml`:
 
 ```yaml
 services:
@@ -196,13 +258,19 @@ services:
 ```
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --wait
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build --wait
+```
+
+Overlay меняет только публикацию порта на хосте: контейнеры общаются по внутренней сети compose,
+поэтому сервисам ничего перенастраивать не нужно. При локальном запуске без Docker (см. раздел
+выше) передайте адрес явно:
+
+```bash
 java -jar core/user-service/target/user-service-0.0.1-SNAPSHOT.jar \
      --spring.datasource.url=jdbc:postgresql://localhost:5434/ewm_user_db
 # аналогично для event-service, request-service и compilation-service (каждый со своей базой в URL)
 ```
 
-Без этого флага сервисы ищут базы на `localhost:5432`, то есть на вашем локальном PostgreSQL.
 Тег `!override` требует Docker Compose 2.24+.
 
 ## Тесты

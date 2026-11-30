@@ -1,23 +1,24 @@
 package ru.practicum.gateway.event.controller;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.web.servlet.MockMvc;
+import ru.practicum.gateway.event.service.PublicEventSearchParams;
 import ru.practicum.gateway.event.service.PublicEventService;
 import ru.practicum.gateway.event.service.StatsGateway;
 import ru.practicum.gateway.exception.NotFoundException;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -38,8 +39,7 @@ class PublicEventControllerTest {
 
     @Test
     void getEventsReturnsEmptyList() throws Exception {
-        when(eventService.getEvents(isNull(), anyList(), isNull(), isNull(), isNull(),
-                anyBoolean(), isNull(), anyInt(), anyInt())).thenReturn(List.of());
+        when(eventService.getEvents(any(PublicEventSearchParams.class))).thenReturn(List.of());
 
         mockMvc.perform(get("/events")
                         .param("categories", "1", "2")
@@ -49,6 +49,16 @@ class PublicEventControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().json("[]"));
 
+        ArgumentCaptor<PublicEventSearchParams> paramsCaptor =
+                ArgumentCaptor.forClass(PublicEventSearchParams.class);
+        verify(eventService).getEvents(paramsCaptor.capture());
+        PublicEventSearchParams params = paramsCaptor.getValue();
+        assertEquals(List.of(1L, 2L), params.categories());
+        assertTrue(params.onlyAvailable());
+        assertEquals(0, params.from());
+        assertEquals(10, params.size());
+        assertNull(params.text());
+        assertNull(params.sort());
         verify(statsGateway).saveHit(eq("/events"), anyString());
     }
 

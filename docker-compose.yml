@@ -1,14 +1,40 @@
-# Docker используется только для баз данных.
-# Сами сервисы запускаются локально из собранных jar-файлов (см. README).
+name: ewm
+
+# Общие настройки всех приложений: сеть, политика перезапуска и ожидание
+# discovery-server + config-server (без них сервисы не получат конфигурацию).
+# Сами приложения слушают случайный порт (server.port=0) и регистрируются в Eureka
+# с тем портом, который выдала ОС; на хост публикуются только gateway и базы.
+x-app: &app
+  restart: unless-stopped
+  networks:
+    - ewm
+  depends_on:
+    discovery-server:
+      condition: service_healthy
+    config-server:
+      condition: service_healthy
+
+x-healthcheck: &app-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 12
+  start_period: 60s
+
 services:
+  # ---------------------------------------------------------------- базы данных
   stats-db:
     image: postgres:16.1
+    restart: unless-stopped
+    networks:
+      - ewm
     environment:
       POSTGRES_DB: ewm_stats_db
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
     ports:
       - "5433:5432"
+    volumes:
+      - stats-db-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d ewm_stats_db"]
       interval: 5s
@@ -17,14 +43,213 @@ services:
 
   ewm-db:
     image: postgres:16.1
+    restart: unless-stopped
+    networks:
+      - ewm
     environment:
-      POSTGRES_DB: ewm_main_db
+      # Служебная БД по умолчанию: сервисы используют базы из init-databases.sql
+      POSTGRES_DB: postgres
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: password
     ports:
       - "5432:5432"
+    volumes:
+      - ewm-db-data:/var/lib/postgresql/data
+      - ./docker/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d ewm_main_db"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # -------------------------------------------------------------- инфраструктура
+  discovery-server:
+    build:
+      context: .
+      args:
+        MODULE: infra/discovery-server
+    image: ewm/discovery-server:latest
+    restart: unless-stopped
+    networks:
+      - ewm
+    environment:
+      # Единственный адрес, известный клиентам заранее (EUREKA_URL), поэтому порт фиксирован.
+      SERVER_PORT: 8761
+    ports:
+      - "8761:8761"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8761/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  config-server:
+    build:
+      context: .
+      args:
+        MODULE: infra/config-server
+    image: ewm/config-server:latest
+    restart: unless-stopped
+    networks:
+      - ewm
+    # config-server сам раздаёт конфигурацию, поэтому не ждёт себя через общий якорь *app.
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 0
+      MANAGEMENT_PORT: 8079
+      EUREKA_URL: http://discovery-server:8761/eureka/
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8079/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  gateway-server:
+    build:
+      context: .
+      args:
+        MODULE: infra/gateway-server
+    image: ewm/gateway-server:latest
+    <<: *app
+    environment:
+      # Единая точка входа: порт фиксирован и публикуется на хост. Остальные сервисы
+      # gateway находит в Eureka, поэтому их порты могут быть случайными.
+      SERVER_PORT: 8080
+      EUREKA_URL: http://discovery-server:8761/eureka/
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  # -------------------------------------------------------------------- сервисы
+  stats-server:
+    build:
+      context: .
+      args:
+        MODULE: stats/stats-server
+    image: ewm/stats-server:latest
+    <<: *app
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      stats-db:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 0
+      MANAGEMENT_PORT: 8095
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://stats-db:5432/ewm_stats_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8095/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  user-service:
+    build:
+      context: .
+      args:
+        MODULE: core/user-service
+    image: ewm/user-service:latest
+    <<: *app
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      ewm-db:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 0
+      MANAGEMENT_PORT: 8091
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ewm-db:5432/ewm_user_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8091/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  event-service:
+    build:
+      context: .
+      args:
+        MODULE: core/event-service
+    image: ewm/event-service:latest
+    <<: *app
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      ewm-db:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 0
+      MANAGEMENT_PORT: 8092
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ewm-db:5432/ewm_event_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8092/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  request-service:
+    build:
+      context: .
+      args:
+        MODULE: core/request-service
+    image: ewm/request-service:latest
+    <<: *app
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      ewm-db:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 0
+      MANAGEMENT_PORT: 8093
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ewm-db:5432/ewm_request_db
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8093/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+  compilation-service:
+    build:
+      context: .
+      args:
+        MODULE: core/compilation-service
+    image: ewm/compilation-service:latest
+    <<: *app
+    depends_on:
+      discovery-server:
+        condition: service_healthy
+      config-server:
+        condition: service_healthy
+      ewm-db:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 0
+      MANAGEMENT_PORT: 8094
+      EUREKA_URL: http://discovery-server:8761/eureka/
+      SPRING_DATASOURCE_URL: jdbc:postgresql://ewm-db:5432/ewm_compilation
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: password
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8094/actuator/health || exit 1"]
+      <<: *app-healthcheck
+
+networks:
+  ewm:
+    driver: bridge
+
+volumes:
+  ewm-db-data:
+  stats-db-data:

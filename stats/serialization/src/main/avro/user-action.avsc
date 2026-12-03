@@ -1,0 +1,39 @@
+{
+  "type": "record",
+  "name": "UserActionAvro",
+  "namespace": "ru.practicum.ewm.stats.avro",
+  "doc": "Действие пользователя над событием, публикуемое в топик stats.user-actions.v1",
+  "fields": [
+    {
+      "name": "userId",
+      "type": "long",
+      "doc": "Идентификатор пользователя"
+    },
+    {
+      "name": "eventId",
+      "type": "long",
+      "doc": "Идентификатор события"
+    },
+    {
+      "name": "actionType",
+      "type": {
+        "type": "enum",
+        "name": "ActionTypeAvro",
+        "doc": "Тип действия пользователя",
+        "symbols": [
+          "VIEW",
+          "REGISTER",
+          "LIKE"
+        ]
+      }
+    },
+    {
+      "name": "timestamp",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "Время совершения действия"
+    }
+  ]
+}

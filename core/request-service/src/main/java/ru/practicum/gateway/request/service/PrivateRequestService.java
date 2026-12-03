@@ -35,6 +35,7 @@ public class PrivateRequestService {
     private final EventParticipationLockRepository eventLockRepository;
     private final UserProvider userProvider;
     private final EventProvider eventProvider;
+    private final StatsGateway statsGateway;
 
     public List<ParticipationRequestDto> getUserRequests(Long userId) {
         log.info("Getting requests for user with id: {}", userId);
@@ -93,6 +94,9 @@ public class PrivateRequestService {
         ParticipationRequest saved = requestRepository.save(
                 RequestMapper.toEntity(eventId, userId, status)
         );
+        if (saved.getStatus() == RequestStatus.CONFIRMED) {
+            statsGateway.saveRegister(userId, eventId);
+        }
         log.info("Participation request created with id: {}", saved.getId());
         return RequestMapper.toParticipationRequestDto(saved);
     }
@@ -146,6 +150,7 @@ public class PrivateRequestService {
                     } else {
                         request.setStatus(RequestStatus.CONFIRMED);
                         confirmedCount++;
+                        statsGateway.saveRegister(request.getRequesterId(), command.eventId());
                         confirmed.add(RequestMapper.toParticipationRequestDto(request));
                     }
                 }

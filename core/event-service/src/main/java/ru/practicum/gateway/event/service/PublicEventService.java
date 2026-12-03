@@ -15,6 +15,7 @@ import ru.practicum.gateway.event.repository.EventRepository;
 import ru.practicum.gateway.exception.BadRequestException;
 import ru.practicum.gateway.exception.NotFoundException;
 import ru.practicum.gateway.util.OffsetPageRequest;
+import ru.practicum.stats.client.RecommendedEvent;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -27,6 +28,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -221,6 +225,45 @@ public class PublicEventService {
                         "Event id=" + eventId + " was not found"));
 
         return eventEnricher.toFullDto(event);
+    }
+
+    /**
+     * Персональные рекомендации анализатора. Идентификаторы событий приходят уже
+     * упорядоченными по предсказанному рейтингу, поэтому порядок ответа сохраняется,
+     * а данные для DTO загружаются одним пакетным запросом.
+     */
+    public List<EventShortDto> getRecommendations(long userId, int maxResults) {
+        List<Long> eventIds = statsGateway.getRecommendations(userId, maxResults).stream()
+                .map(RecommendedEvent::eventId)
+                .toList();
+        return toShortDtosByIds(eventIds);
+    }
+
+    /**
+     * События, похожие на заданное: анализатор исключает те, с которыми пользователь уже взаимодействовал.
+     */
+    public List<EventShortDto> getSimilarEvents(long eventId, long userId, int maxResults) {
+        List<Long> eventIds = statsGateway.getSimilarEvents(eventId, userId, maxResults).stream()
+                .map(RecommendedEvent::eventId)
+                .toList();
+        return toShortDtosByIds(eventIds);
+    }
+
+    private List<EventShortDto> toShortDtosByIds(List<Long> eventIds) {
+        if (eventIds.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, Event> eventsById = eventRepository.findAllById(eventIds).stream()
+                .filter(event -> event.getState() == EventState.PUBLISHED)
+                .collect(Collectors.toMap(Event::getId, Function.identity()));
+
+        List<Event> ordered = eventIds.stream()
+                .map(eventsById::get)
+                .filter(Objects::nonNull)
+                .toList();
+
+        return eventEnricher.toShortDtos(ordered);
     }
 
     private boolean hasFreeSlots(Event event, Long confirmedRequests) {

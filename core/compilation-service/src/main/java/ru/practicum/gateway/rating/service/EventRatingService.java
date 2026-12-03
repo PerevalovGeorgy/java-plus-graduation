@@ -24,6 +24,7 @@ public class EventRatingService {
     private final EventRatingRepository ratingRepository;
     private final EventProvider eventProvider;
     private final UserProvider userProvider;
+    private final StatsGateway statsGateway;
 
     @Transactional
     public void toggleLike(Long userId, Long eventId) {
@@ -61,12 +62,22 @@ public class EventRatingService {
                     } else {
                         current.setRating(value);
                         ratingRepository.save(current);
+                        registerLike(userId, eventId, value);
                     }
-                }, () -> ratingRepository.save(EventRating.builder()
-                        .eventId(eventId)
-                        .userId(userId)
-                        .rating(value)
-                        .build()));
+                }, () -> {
+                    ratingRepository.save(EventRating.builder()
+                            .eventId(eventId)
+                            .userId(userId)
+                            .rating(value)
+                            .build());
+                    registerLike(userId, eventId, value);
+                });
+    }
+
+    private void registerLike(Long userId, Long eventId, short value) {
+        if (value == LIKE) {
+            statsGateway.saveLike(userId, eventId);
+        }
     }
 
     private Map<Long, Long> getRatingsByIds(List<Long> eventIds) {

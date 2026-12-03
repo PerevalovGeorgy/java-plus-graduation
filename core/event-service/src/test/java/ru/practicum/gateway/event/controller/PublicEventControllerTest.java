@@ -17,8 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -59,7 +58,6 @@ class PublicEventControllerTest {
         assertEquals(10, params.size());
         assertNull(params.text());
         assertNull(params.sort());
-        verify(statsGateway).saveHit(eq("/events"), anyString());
     }
 
     @Test
@@ -74,6 +72,46 @@ class PublicEventControllerTest {
                 .andExpect(jsonPath("$.message").value("Event with id=13 was not found"))
                 .andExpect(jsonPath("$.timestamp").isString());
 
-        verify(statsGateway).saveHit(eq("/events/13"), anyString());
+        verify(statsGateway, never()).saveView(any(), any());
+    }
+
+    @Test
+    void getEventSavesViewForIdentifiedUser() throws Exception {
+        mockMvc.perform(get("/events/{id}", 13).header("X-User-Id", "7"))
+                .andExpect(status().isOk());
+
+        verify(statsGateway).saveView(7L, 13L);
+    }
+
+    @Test
+    void getRecommendationsUsesRequestParameters() throws Exception {
+        when(eventService.getRecommendations(7L, 3)).thenReturn(List.of());
+
+        mockMvc.perform(get("/events/recommendations")
+                        .param("userId", "7")
+                        .param("maxResults", "3"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(eventService).getRecommendations(7L, 3);
+    }
+
+    @Test
+    void getRecommendationsRequiresUserId() throws Exception {
+        mockMvc.perform(get("/events/recommendations"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void getSimilarEventsUsesRequestParameters() throws Exception {
+        when(eventService.getSimilarEvents(13L, 7L, 5)).thenReturn(List.of());
+
+        mockMvc.perform(get("/events/{eventId}/similar", 13)
+                        .param("userId", "7")
+                        .param("maxResults", "5"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("[]"));
+
+        verify(eventService).getSimilarEvents(13L, 7L, 5);
     }
 }

@@ -1,0 +1,25 @@
+syntax = "proto3";
+
+package stats.message;
+
+option java_multiple_files = true;
+option java_package = "ru.practicum.ewm.stats.proto";
+option java_outer_classname = "RequestsProtoOuterClass";
+
+// Запрос на получение событий, похожих на заданное.
+message SimilarEventsRequestProto {
+  int64 event_id = 1;
+  int64 user_id = 2;
+  sint32 max_results = 3;
+}
+
+// Запрос на получение персональных рекомендаций пользователя.
+message UserRecommendationsRequestProto {
+  int64 user_id = 1;
+  sint32 max_results = 2;
+}
+
+// Запрос на получение суммарного веса взаимодействий с перечисленными событиями.
+message InteractionsCountRequestProto {
+  repeated int64 event_id = 1;
+}

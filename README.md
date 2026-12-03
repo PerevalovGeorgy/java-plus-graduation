@@ -19,13 +19,20 @@ core/
   request-service     — заявки на участие, случайный порт
   compilation-service — категории, подборки, оценки, случайный порт
 stats/
-  stats-dto           — DTO сервиса статистики
-  stats-client        — HTTP-клиент и автоконфигурация для event-service
-  stats-server        — сервис статистики, случайный порт
+  serialization        — Avro-схемы и сериализаторы для Kafka
+  stats-client         — gRPC-клиенты коллектора и анализатора (автоконфигурация)
+  collector            — gRPC-сервер, принимает действия пользователей и пишет их в Kafka
+  aggregator           — считает коэффициенты сходства событий по действиям пользователей
+  analyzer             — хранит агрегаты в своей БД и отдаёт рекомендации по gRPC
 ```
 
+Рекомендательная подсистема работает по схеме «collector → Kafka → aggregator → Kafka → analyzer»:
+core-сервисы вызывают только collector (запись действий) и analyzer (чтение рекомендаций и
+коэффициентов сходства), а обмен между собой сервисы статистики ведут через Kafka.
+
 Сервисные имена (service-id) в Eureka: `discovery-server`, `config-server`, `gateway-server`,
-`user-service`, `event-service`, `request-service`, `compilation-service`, `stats-server`.
+`user-service`, `event-service`, `request-service`, `compilation-service`,
+`collector`, `aggregator`, `analyzer`.
 
 ## Как это работает
 
@@ -37,16 +44,16 @@ stats/
    (жёстко зашитый хост не нужен).
 4. `gateway-server` маршрутизирует запросы по `lb://<service-id>` (см. таблицу маршрутов ниже).
    Дополнительно включён `discovery.locator`, поэтому каждый сервис доступен по своему service-id
-   (например, `/stats-server/...`).
+   (например, `/user-service/internal/users/1`).
 
 ### Кто с кем общается
 
-| Сервис              | Внешние зависимости                                                                     |
-|---------------------|-----------------------------------------------------------------------------------------|
-| user-service        | нет                                                                                     |
-| event-service       | `compilation-service` (категории, оценки), `request-service` (заявки), `stats-server`   |
-| request-service     | `event-service` (валидация события), `user-service` (валидация пользователя)            |
-| compilation-service | `event-service` (события для подборок и проверка категории), `user-service` (участники) |
+| Сервис              | Внешние зависимости                                                                                  |
+|---------------------|------------------------------------------------------------------------------------------------------|
+| user-service        | нет                                                                                                  |
+| event-service       | `compilation-service` (категории, оценки), `request-service` (заявки), `collector` (просмотры), `analyzer` (рекомендации, сходство) |
+| request-service     | `event-service` (валидация события), `user-service` (валидация пользователя), `collector` (регистрации) |
+| compilation-service | `event-service` (события для подборок и проверка категории), `user-service` (участники), `collector` (лайки) |
 
 Внутренние эндпоинты (их вызывают только Feign-клиенты сервисов):
 
@@ -66,7 +73,10 @@ Feign-клиенты используют CircuitBreaker `remoteServices`: пр�
 безопасное значение (пустой список, `false`, `null`), поэтому деградация одного сервиса не роняет
 остальные. Ответы 404/400/409 удалённого сервиса пробрасываются клиенту как есть (исключены из
 подсчёта ошибок через `ignore-exceptions`), а сетевые сбои превращаются в 503. Для вызовов
-статистики в `event-service` дополнительно настроены CircuitBreaker и Retry с именем `stats`.
+Вызовы рекомендательной подсистемы идут не по HTTP, а по gRPC (клиенты из `stats/stats-client`),
+поэтому CircuitBreaker с именем `stats` навешан на тонкие обёртки `StatsGateway` в
+`event-service`, `request-service` и `compilation-service`: при недоступности коллектора или
+анализатора действие просто не записывается, а бизнес-операция завершается успешно.
 
 Ответы удалённых сервисов в доменные исключения переводит единственный компонент —
 `ApiErrorDecoder`; `RemoteCalls` оставлен только как страховка от транспортных сбоев Feign.
@@ -96,7 +106,13 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 | event-service       | случайный (`SERVER_PORT=0`)        | 8092                              |
 | request-service     | случайный (`SERVER_PORT=0`)        | 8093                              |
 | compilation-service | случайный (`SERVER_PORT=0`)        | 8094                              |
-| stats-server        | случайный (`SERVER_PORT=0`)        | 8095                              |
+| collector           | случайный (`SERVER_PORT=0`) + gRPC 9090 | 8095                              |
+| aggregator          | случайный (`SERVER_PORT=0`)        | 8096                              |
+| analyzer            | случайный (`SERVER_PORT=0`) + gRPC 9091 | 8097                              |
+
+Порты gRPC-серверов фиксированы (`grpc.server.port`, переменная `GRPC_PORT`): коллектор — 9090,
+анализатор — 9091. Так core-сервисы находят их через Eureka: grpc-клиент резолвит
+`discovery:///collector` и `discovery:///analyzer`, а порт берёт из метаданных инстанса.
 
 Порт приложения переопределяется переменной `SERVER_PORT`, адрес Eureka — переменной `EUREKA_URL`
 (по умолчанию `http://localhost:8761/eureka/`).
@@ -124,7 +140,6 @@ Actuator вынесен на отдельный фиксированный manag
 | `/events`, `/events/**`                           | 100   | event-service       |
 | `/categories/**`                                  | 100   | compilation-service |
 | `/compilations/**`                                | 100   | compilation-service |
-| `/hit`, `/stats`, `/stats/**`                     | 100   | stats-server        |
 
 Запросы заявок конкретного события (`GET|PATCH /users/{userId}/events/{eventId}/requests`)
 обслуживает `event-service`: он проверяет владельца события и делегирует работу в `request-service`.
@@ -159,14 +174,20 @@ docker build --build-arg MODULE=core/event-service -t ewm/event-service .
 | `event-service`       | события                                                            | случайный       | 8092     | —        |
 | `request-service`     | заявки на участие                                                  | случайный       | 8093     | —        |
 | `compilation-service` | категории, подборки, оценки                                        | случайный       | 8094     | —        |
-| `stats-server`        | статистика                                                         | случайный       | 8095     | —        |
+| `collector`           | действия пользователей (просмотры, регистрации, лайки)              | случайный       | 8095     | —        |
+| `aggregator`          | коэффициенты сходства событий                                       | случайный       | 8096     | —        |
+| `analyzer`            | рекомендации и сходство событий (gRPC + БД)                          | случайный       | 8097     | —        |
+| `kafka`               | брокер сообщений рекомендательной подсистемы                        | 9092            | —        | 9092     |
 | `ewm-db`              | `ewm_user_db`, `ewm_event_db`, `ewm_request_db`, `ewm_compilation` | 5432            | —        | 5432     |
 | `stats-db`            | `ewm_stats_db`                                                     | 5432            | —        | 5433     |
 
 Порядок запуска обеспечивают `healthcheck` и `depends_on: condition: service_healthy`:
-`discovery-server` → `config-server` → остальные сервисы (каждый дополнительно ждёт свою БД).
+`discovery-server` → `config-server` → остальные сервисы (каждый дополнительно ждёт свою БД,
+а `collector`, `aggregator` и `analyzer` — ещё и `kafka`).
 `gateway-server` ждёт только discovery- и config-server, поэтому стартует параллельно с бизнес-сервисами
 и начинает проксировать запросы, как только те зарегистрируются в Eureka.
+Core-сервисы от рекомендательной подсистемы не зависят: вызовы идут через CircuitBreaker `stats`,
+и при недоступном коллекторе или анализаторе действие просто пропускается.
 Внутри контейнеров `SERVER_PORT=0`: порт выдаёт ОС, сервис регистрирует в Eureka именно его,
 а `healthcheck` проверяет `/actuator/health` на фиксированном management-порту (`MANAGEMENT_PORT`).
 
@@ -186,7 +207,7 @@ docker build --build-arg MODULE=core/event-service -t ewm/event-service .
 | event-service       | `jdbc:postgresql://ewm-db:5432/ewm_event_db`       |
 | request-service     | `jdbc:postgresql://ewm-db:5432/ewm_request_db`     |
 | compilation-service | `jdbc:postgresql://ewm-db:5432/ewm_compilation`    |
-| stats-server        | `jdbc:postgresql://stats-db:5432/ewm_stats_db`     |
+| analyzer            | `jdbc:postgresql://stats-db:5432/ewm_stats_db`     |
 
 Проверка:
 
@@ -194,15 +215,20 @@ docker build --build-arg MODULE=core/event-service -t ewm/event-service .
 docker compose ps                             # все контейнеры в статусе healthy
 curl http://localhost:8761/eureka/apps        # сервисы и их реальные (случайные) порты
 curl http://localhost:8080/categories         # запрос через gateway
-curl -X POST http://localhost:8080/hit -H 'Content-Type: application/json' \
-     -d '{"app":"ewm-main-service","uri":"/events","ip":"127.0.0.1","timestamp":"2024-06-15 12:00:00"}'
-curl 'http://localhost:8080/stats?start=2000-01-01%2000:00:00&end=2100-01-01%2000:00:00'
+
+# рекомендации пользователю и похожие события — event-service ходит в анализатор по gRPC
+curl 'http://localhost:8080/events/recommendations?userId=1&maxResults=10'
+curl 'http://localhost:8080/events/1/similar?userId=1&maxResults=10'
 
 # health внутреннего сервиса: порт приложения неизвестен, а management-порт фиксирован
 docker compose exec event-service wget -qO- http://127.0.0.1:8092/actuator/health
+docker compose exec collector wget -qO- http://127.0.0.1:8095/actuator/health
+docker compose exec analyzer wget -qO- http://127.0.0.1:8097/actuator/health
 ```
 
-Формат `timestamp` в теле запроса `/hit` — `yyyy-MM-dd HH:mm:ss`.
+Просмотры, регистрации и лайки core-сервисы отправляют в коллектор по gRPC, поэтому отдельные
+HTTP-эндпоинты статистики (`/hit`, `/stats`) больше не публикуются: действия возникают как
+побочный эффект бизнес-операций (`GET /events/{id}`, подтверждение заявки, лайк события).
 
 Полезные команды:
 
@@ -218,12 +244,15 @@ docker compose down -v                 # остановить и удалить 
 Если сервисы нужно запускать из IDE, поднимите только базы, а приложения собирайте локально:
 
 ```bash
-docker compose up -d --wait ewm-db stats-db
+# базы данных и брокер рекомендательной подсистемы
+docker compose up -d --wait ewm-db stats-db kafka
 mvn clean package -DskipTests
 
 java -jar infra/discovery-server/target/discovery-server-0.0.1-SNAPSHOT.jar
 java -jar infra/config-server/target/config-server-0.0.1-SNAPSHOT.jar
-java -jar stats/stats-server/target/stats-server-0.0.1-SNAPSHOT.jar
+java -jar stats/collector/target/collector-0.0.1-SNAPSHOT.jar
+java -jar stats/aggregator/target/aggregator-0.0.1-SNAPSHOT.jar
+java -jar stats/analyzer/target/analyzer-0.0.1-SNAPSHOT.jar
 java -jar core/user-service/target/user-service-0.0.1-SNAPSHOT.jar
 java -jar core/event-service/target/event-service-0.0.1-SNAPSHOT.jar
 java -jar core/request-service/target/request-service-0.0.1-SNAPSHOT.jar
@@ -232,15 +261,17 @@ java -jar infra/gateway-server/target/gateway-server-0.0.1-SNAPSHOT.jar
 ```
 
 В этом режиме используются значения по умолчанию из config-server: `jdbc:postgresql://localhost:5432/...`
-для основных сервисов и `jdbc:postgresql://localhost:5433/ewm_stats_db` для статистики.
+для основных сервисов и `jdbc:postgresql://localhost:5433/ewm_stats_db` для анализатора,
+Kafka — `localhost:9092`.
 
-Порты приложений и локально случайные (фиксированы только `gateway-server` — 8080 и Eureka — 8761),
-а actuator отвечает на management-порту: config-server — 8079, user-service — 8091,
-event-service — 8092, request-service — 8093, compilation-service — 8094, stats-server — 8095.
+Порты приложений локально случайные (фиксированы только `gateway-server` — 8080, Eureka — 8761,
+gRPC коллектора — 9090 и gRPC анализатора — 9091), а actuator отвечает на management-порту:
+config-server — 8079, user-service — 8091, event-service — 8092, request-service — 8093,
+compilation-service — 8094, collector — 8095, aggregator — 8096, analyzer — 8097.
 Если management-порт занят другим процессом, переопределите его переменной `MANAGEMENT_PORT`:
 
 ```bash
-MANAGEMENT_PORT=9092 java -jar core/event-service/target/event-service-0.0.1-SNAPSHOT.jar
+MANAGEMENT_PORT=9192 java -jar core/event-service/target/event-service-0.0.1-SNAPSHOT.jar
 ```
 
 Порт, который приложение получило от ОС, видно в логах (`Tomcat started on port ...`) и в Eureka.
@@ -285,6 +316,7 @@ mvn test
 ## Спецификации
 
 - `ewm-main-service-spec.json` — API, публикуемое через gateway (порт 8080)
-- `ewm-stats-service-spec.json` — API сервиса статистики
+- `ewm-stats-service-spec.json` — спецификация HTTP-сервиса статистики первого этапа: в финальной
+  версии его заменила рекомендательная подсистема (collector + aggregator + analyzer, обмен по gRPC и Kafka)
 - `postman/feature.json` — коллекция Postman (baseUrl `http://localhost:8080`)
 

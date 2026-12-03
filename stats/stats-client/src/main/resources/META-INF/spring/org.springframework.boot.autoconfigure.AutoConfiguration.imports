@@ -1,1 +1,2 @@
-ru.practicum.stats.client.StatsClientAutoConfiguration
+ru.practicum.stats.client.AnalyzerClientAutoConfiguration
+ru.practicum.stats.client.CollectorClientAutoConfiguration

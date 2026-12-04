@@ -20,7 +20,6 @@ import java.util.Map;
 @Slf4j
 public class RecommendationService {
     private static final int SOURCE_EVENTS_LIMIT = 10;
-    private static final int CANDIDATES_MULTIPLIER = 3;
 
     private final UserActionRepository userActionRepository;
     private final EventSimilarityRepository eventSimilarityRepository;
@@ -34,9 +33,17 @@ public class RecommendationService {
     }
 
     /**
-     * Берёт последние события, с которыми взаимодействовал пользователь, собирает
-     * похожие на них события, исключает уже просмотренные и сортирует результат
-     * по предсказанному рейтингу (сумме максимальных весов действий).
+     * Берёт последние события, с которыми взаимодействовал пользователь, собирает похожие
+     * на них события, исключает уже просмотренные и сортирует результат по предсказанному
+     * персональному рейтингу; {@code maxResults} применяется уже после скоринга.
+     * <p>
+     * Предсказанный рейтинг кандидата — взвешенное среднее весов действий пользователя
+     * по событиям его истории, где весом служит коэффициент сходства:
+     * <pre>
+     *     score(u, c) = sum(sim(e, c) * w(u, e)) / sum(sim(e, c)),  e из истории пользователя
+     * </pre>
+     * Поэтому кандидат, похожий на события, которые пользователь оценил выше, получает больший
+     * прогноз, а общая популярность события на персональную рекомендацию не влияет.
      */
     public List<RecommendedEvent> getRecommendationsForUser(long userId, int maxResults) {
         int limit = Math.max(maxResults, 1);
@@ -45,19 +52,12 @@ public class RecommendationService {
             return List.of();
         }
 
-        List<RecommendedEvent> candidates = eventSimilarityRepository.findSimilarEventsForEvents(
-                sourceEvents, userId, limit * CANDIDATES_MULTIPLIER);
-        if (candidates.isEmpty()) {
-            return List.of();
-        }
-
-        Map<Long, Double> ratings = userActionRepository.findRatings(
-                candidates.stream().map(RecommendedEvent::eventId).toList());
-
-        List<RecommendedEvent> recommendations = candidates.stream()
-                .map(candidate -> new RecommendedEvent(
-                        candidate.eventId(),
-                        ratings.getOrDefault(candidate.eventId(), candidate.score())))
+        List<RecommendedEvent> recommendations = eventSimilarityRepository
+                .findSimilarEventsWithWeights(sourceEvents, userId)
+                .stream()
+                .filter(weights -> weights.similaritySum() > 0.0)
+                .map(weights -> new RecommendedEvent(weights.eventId(),
+                        weights.weightedScoreSum() / weights.similaritySum()))
                 .sorted(Comparator.comparingDouble(RecommendedEvent::score).reversed()
                         .thenComparingLong(RecommendedEvent::eventId))
                 .limit(limit)

@@ -106,13 +106,14 @@ HttpClient 5 (`feign-hc5`): стандартный `HttpURLConnection` не по
 | event-service       | случайный (`SERVER_PORT=0`)        | 8092                              |
 | request-service     | случайный (`SERVER_PORT=0`)        | 8093                              |
 | compilation-service | случайный (`SERVER_PORT=0`)        | 8094                              |
-| collector           | случайный (`SERVER_PORT=0`) + gRPC 9090 | 8095                              |
+| collector           | случайный (`SERVER_PORT=0`) и для gRPC | 8095                              |
 | aggregator          | случайный (`SERVER_PORT=0`)        | 8096                              |
-| analyzer            | случайный (`SERVER_PORT=0`) + gRPC 9091 | 8097                              |
+| analyzer            | случайный (`SERVER_PORT=0`) и для gRPC | 8097                              |
 
-Порты gRPC-серверов фиксированы (`grpc.server.port`, переменная `GRPC_PORT`): коллектор — 9090,
-анализатор — 9091. Так core-сервисы находят их через Eureka: grpc-клиент резолвит
-`discovery:///collector` и `discovery:///analyzer`, а порт берёт из метаданных инстанса.
+Порты gRPC-серверов тоже выдаёт ОС (`grpc.server.port=0`). Фактический порт сервер публикует
+в метаданные инстанса Eureka (`gRPC.port`), а core-сервисы находят коллектор и анализатор по именам
+`discovery:///collector` и `discovery:///analyzer`: gRPC-клиент резолвит адрес через Eureka
+и берёт порт из этих метаданных.
 
 Порт приложения переопределяется переменной `SERVER_PORT`, адрес Eureka — переменной `EUREKA_URL`
 (по умолчанию `http://localhost:8761/eureka/`).
@@ -264,8 +265,8 @@ java -jar infra/gateway-server/target/gateway-server-0.0.1-SNAPSHOT.jar
 для основных сервисов и `jdbc:postgresql://localhost:5433/ewm_stats_db` для анализатора,
 Kafka — `localhost:9092`.
 
-Порты приложений локально случайные (фиксированы только `gateway-server` — 8080, Eureka — 8761,
-gRPC коллектора — 9090 и gRPC анализатора — 9091), а actuator отвечает на management-порту:
+Порты приложений локально случайные (фиксированы только `gateway-server` — 8080 и Eureka — 8761:
+gRPC-порты коллектора и анализатора тоже выдаёт ОС), а actuator отвечает на management-порту:
 config-server — 8079, user-service — 8091, event-service — 8092, request-service — 8093,
 compilation-service — 8094, collector — 8095, aggregator — 8096, analyzer — 8097.
 Если management-порт занят другим процессом, переопределите его переменной `MANAGEMENT_PORT`:

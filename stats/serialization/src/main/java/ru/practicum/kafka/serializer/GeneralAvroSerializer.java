@@ -11,10 +11,16 @@ import org.apache.kafka.common.serialization.Serializer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
+/**
+ * Сериализатор Avro-записей для Kafka.
+ * <p>
+ * Kafka вызывает {@code serialize} из нескольких потоков (поток приложения и потоки
+ * {@code KafkaProducer}), поэтому сериализатор не хранит состояние между вызовами:
+ * кодировщик создаётся заново для каждого сообщения.
+ */
 public class GeneralAvroSerializer implements Serializer<SpecificRecordBase> {
 
     private final EncoderFactory encoderFactory;
-    private BinaryEncoder encoder;
 
     public GeneralAvroSerializer() {
         this(EncoderFactory.get());
@@ -26,16 +32,16 @@ public class GeneralAvroSerializer implements Serializer<SpecificRecordBase> {
 
     @Override
     public byte[] serialize(String topic, SpecificRecordBase data) {
+        if (data == null) {
+            return null;
+        }
+
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] result = null;
-            encoder = encoderFactory.binaryEncoder(out, encoder);
-            if (data != null) {
-                DatumWriter<SpecificRecordBase> writer = new SpecificDatumWriter<>(data.getSchema());
-                writer.write(data, encoder);
-                encoder.flush();
-                result = out.toByteArray();
-            }
-            return result;
+            BinaryEncoder encoder = encoderFactory.binaryEncoder(out, null);
+            DatumWriter<SpecificRecordBase> writer = new SpecificDatumWriter<>(data.getSchema());
+            writer.write(data, encoder);
+            encoder.flush();
+            return out.toByteArray();
         } catch (IOException e) {
             throw new SerializationException("Ошибка сериализации данных для топика [" + topic + "]", e);
         }

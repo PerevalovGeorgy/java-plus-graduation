@@ -168,7 +168,6 @@ services:
     environment:
       SERVER_PORT: 0
       MANAGEMENT_PORT: 8095
-      GRPC_PORT: 9090
       EUREKA_URL: http://discovery-server:8761/eureka/
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
     healthcheck:
@@ -221,7 +220,6 @@ services:
     environment:
       SERVER_PORT: 0
       MANAGEMENT_PORT: 8097
-      GRPC_PORT: 9091
       EUREKA_URL: http://discovery-server:8761/eureka/
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SPRING_DATASOURCE_URL: jdbc:postgresql://stats-db:5432/ewm_stats_db

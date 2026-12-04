@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import ru.practicum.stats.analyzer.model.RecommendedEvent;
+import ru.practicum.stats.analyzer.model.SimilarityWeights;
 
 import java.util.Collection;
 import java.util.List;
@@ -43,23 +44,26 @@ public class EventSimilarityRepository {
             LIMIT :limit
             """;
 
-    private static final String SIMILAR_TO_EVENTS_SQL = """
-            SELECT event_id, MAX(score) AS score
+    private static final String SIMILAR_TO_EVENTS_WITH_WEIGHTS_SQL = """
+            SELECT links.event_id AS event_id,
+                   SUM(links.score * links.weight) AS weighted_score,
+                   SUM(links.score) AS similarities
             FROM (
-                SELECT s.event_b AS event_id, s.score AS score
+                SELECT s.event_b AS event_id, s.score AS score, ua.weight AS weight
                 FROM event_similarity s
+                JOIN user_actions ua ON ua.event_id = s.event_a AND ua.user_id = :userId
                 WHERE s.event_a IN (:eventIds)
                 UNION ALL
-                SELECT s.event_a AS event_id, s.score AS score
+                SELECT s.event_a AS event_id, s.score AS score, ua.weight AS weight
                 FROM event_similarity s
+                JOIN user_actions ua ON ua.event_id = s.event_b AND ua.user_id = :userId
                 WHERE s.event_b IN (:eventIds)
-            ) similar
-            WHERE event_id NOT IN (
-                SELECT ua.event_id FROM user_actions ua WHERE ua.user_id = :userId
+            ) links
+            WHERE NOT EXISTS (
+                SELECT 1 FROM user_actions ua2
+                WHERE ua2.event_id = links.event_id AND ua2.user_id = :userId
             )
-            GROUP BY event_id
-            ORDER BY score DESC, event_id
-            LIMIT :limit
+            GROUP BY links.event_id
             """;
 
     private final NamedParameterJdbcTemplate jdbcTemplate;
@@ -82,18 +86,18 @@ public class EventSimilarityRepository {
                         resultSet.getDouble("score")));
     }
 
-    public List<RecommendedEvent> findSimilarEventsForEvents(Collection<Long> eventIds, long userId, int limit) {
+    public List<SimilarityWeights> findSimilarEventsWithWeights(Collection<Long> eventIds, long userId) {
         if (eventIds == null || eventIds.isEmpty()) {
             return List.of();
         }
 
-        return jdbcTemplate.query(SIMILAR_TO_EVENTS_SQL,
+        return jdbcTemplate.query(SIMILAR_TO_EVENTS_WITH_WEIGHTS_SQL,
                 new MapSqlParameterSource()
                         .addValue("eventIds", eventIds)
-                        .addValue("userId", userId)
-                        .addValue("limit", limit),
-                (resultSet, rowNum) -> new RecommendedEvent(
+                        .addValue("userId", userId),
+                (resultSet, rowNum) -> new SimilarityWeights(
                         resultSet.getLong("event_id"),
-                        resultSet.getDouble("score")));
+                        resultSet.getDouble("weighted_score"),
+                        resultSet.getDouble("similarities")));
     }
 }

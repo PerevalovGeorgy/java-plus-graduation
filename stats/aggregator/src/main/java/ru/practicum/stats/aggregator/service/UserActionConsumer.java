@@ -22,12 +22,10 @@ public class UserActionConsumer {
         }
 
         log.debug("Received user action: {}", action);
-        try {
-            similarityProducer.send(similarityCalculator.updateSimilarities(
-                    action.getUserId(), action.getEventId(), action.getActionType()));
-        } catch (RuntimeException exception) {
-            log.error("Unable to process user action: {}", action, exception);
-        }
+        // Ошибку публикации не перехватываем: контейнер не закоммитит offset и повторит обработку записи,
+        // а калькулятор откатил изменения, поэтому повтор опубликует те же коэффициенты сходства.
+        similarityCalculator.updateSimilarities(action.getUserId(), action.getEventId(), action.getActionType(),
+                similarityProducer::send);
     }
 }
 

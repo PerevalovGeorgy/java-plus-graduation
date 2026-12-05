@@ -17,6 +17,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -29,6 +30,8 @@ class EventRatingServiceTest {
     private EventProvider eventProvider;
     @Mock
     private UserProvider userProvider;
+    @Mock
+    private StatsGateway statsGateway;
     @InjectMocks
     private EventRatingService ratingService;
 
@@ -45,6 +48,7 @@ class EventRatingServiceTest {
         ratingService.toggleLike(1L, 2L);
 
         verify(ratingRepository).save(any(EventRating.class));
+        verify(statsGateway).saveLike(1L, 2L);
     }
 
     @Test
@@ -56,6 +60,7 @@ class EventRatingServiceTest {
 
         verify(ratingRepository).delete(current);
         verify(ratingRepository, never()).save(current);
+        verify(statsGateway, never()).saveLike(anyLong(), anyLong());
     }
 
     @Test
@@ -68,6 +73,27 @@ class EventRatingServiceTest {
         assertEquals((short) -1, current.getRating());
         verify(ratingRepository).save(current);
         verify(ratingRepository, never()).delete(current);
+        verify(statsGateway, never()).saveLike(anyLong(), anyLong());
+    }
+
+    @Test
+    void dislikeShouldNotRegisterLike() {
+        when(ratingRepository.findByEventIdAndUserId(2L, 1L)).thenReturn(Optional.empty());
+
+        ratingService.toggleDislike(1L, 2L);
+
+        verify(statsGateway, never()).saveLike(anyLong(), anyLong());
+    }
+
+    @Test
+    void likeAfterDislikeShouldRegisterLike() {
+        EventRating current = EventRating.builder().eventId(2L).userId(1L).rating((short) -1).build();
+        when(ratingRepository.findByEventIdAndUserId(2L, 1L)).thenReturn(Optional.of(current));
+
+        ratingService.toggleLike(1L, 2L);
+
+        assertEquals((short) 1, current.getRating());
+        verify(statsGateway).saveLike(1L, 2L);
     }
 }
 

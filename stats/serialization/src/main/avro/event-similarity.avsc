@@ -1,0 +1,31 @@
+{
+  "type": "record",
+  "name": "EventSimilarityAvro",
+  "namespace": "ru.practicum.ewm.stats.avro",
+  "doc": "Коэффициент сходства пары событий, публикуемый в топик stats.events-similarity.v1",
+  "fields": [
+    {
+      "name": "eventA",
+      "type": "long",
+      "doc": "Идентификатор первого события пары (меньший)"
+    },
+    {
+      "name": "eventB",
+      "type": "long",
+      "doc": "Идентификатор второго события пары (больший)"
+    },
+    {
+      "name": "score",
+      "type": "double",
+      "doc": "Коэффициент сходства пары событий"
+    },
+    {
+      "name": "timestamp",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "Время расчёта сходства"
+    }
+  ]
+}

@@ -46,6 +46,8 @@ class PrivateRequestServiceTest {
     private UserProvider userProvider;
     @Mock
     private EventProvider eventProvider;
+    @Mock
+    private StatsGateway statsGateway;
 
     private PrivateRequestService requestService;
 
@@ -55,7 +57,7 @@ class PrivateRequestServiceTest {
                 Optional.of(new EventParticipationLock(invocation.getArgument(0))));
 
         requestService = new PrivateRequestService(
-                requestRepository, eventLockRepository, userProvider, eventProvider);
+                requestRepository, eventLockRepository, userProvider, eventProvider, statsGateway);
     }
 
     @Test
@@ -85,6 +87,25 @@ class PrivateRequestServiceTest {
 
         assertEquals(7L, result.getId());
         assertEquals(RequestStatus.CONFIRMED, result.getStatus());
+        verify(statsGateway).saveRegister(2L, 10L);
+    }
+
+    @Test
+    void addParticipationRequestWithModerationKeepsPendingWithoutRegisterAction() {
+        when(eventProvider.getEvent(10L)).thenReturn(publishedEvent(10L, 1L, 5, true));
+        when(requestRepository.existsByEventIdAndRequesterIdAndStatusNot(
+                10L, 2L, RequestStatus.CANCELED)).thenReturn(false);
+        when(requestRepository.countByEventIdAndStatus(10L, RequestStatus.CONFIRMED)).thenReturn(0L);
+        when(requestRepository.save(any(ParticipationRequest.class))).thenAnswer(invocation -> {
+            ParticipationRequest request = invocation.getArgument(0);
+            request.setId(8L);
+            return request;
+        });
+
+        ParticipationRequestDto result = requestService.addParticipationRequest(2L, 10L);
+
+        assertEquals(RequestStatus.PENDING, result.getStatus());
+        verify(statsGateway, never()).saveRegister(anyLong(), anyLong());
     }
 
     @Test
@@ -108,6 +129,7 @@ class PrivateRequestServiceTest {
         assertEquals(RequestStatus.CONFIRMED, first.getStatus());
         assertEquals(RequestStatus.REJECTED, second.getStatus());
         assertEquals(RequestStatus.REJECTED, otherPending.getStatus());
+        verify(statsGateway).saveRegister(2L, 10L);
     }
 
     @Test

@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package stats.message;
+
+option java_multiple_files = true;
+option java_package = "ru.practicum.ewm.stats.proto";
+option java_outer_classname = "RecommendedEventProtoOuterClass";
+
+// Идентификатор события и связанная с ним числовая характеристика:
+// коэффициент сходства (для похожих событий), предсказанный рейтинг
+// (для рекомендаций) или суммарный вес взаимодействий.
+message RecommendedEventProto {
+  int64 event_id = 1;
+  double score = 2;
+}

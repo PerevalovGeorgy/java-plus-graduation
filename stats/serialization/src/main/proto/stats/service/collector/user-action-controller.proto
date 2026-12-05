@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package stats.service.collector;
+
+import "google/protobuf/empty.proto";
+import "stats/message/user-action.proto";
+
+option java_multiple_files = true;
+option java_package = "ru.practicum.ewm.stats.proto";
+option java_outer_classname = "UserActionControllerProto";
+
+// Коллектор действий пользователей: принимает действие и публикует его в Kafka.
+service UserActionController {
+  rpc CollectUserAction (stats.message.UserActionProto) returns (google.protobuf.Empty);
+}
+
